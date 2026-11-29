@@ -292,11 +292,11 @@ img{display:block;margin:0 auto}
 .week td.today{border:3px solid #000}
 .dh{font-size:21px;font-weight:bold;border-bottom:1px solid #000;margin-bottom:4px;white-space:nowrap;overflow:hidden}
 .hol{display:inline-block;font-size:16px;border:1px solid #000;padding:0 4px;margin-bottom:4px}
-.ev{font-size:16px;line-height:1.3;margin-bottom:6px}
-.ev.hi{font-size:21px;font-weight:bold;margin-bottom:12px}
+.ev{font-size:16px;line-height:1.3;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #000}
+.ev.hi{font-size:21px;font-weight:bold;margin-bottom:8px}
 .ev .tm{white-space:nowrap;margin-bottom:2px}
 .ev .cur{font-size:20px;font-weight:bold;margin-left:4px}
-.ev.gone{color:#999}
+.ev.gone{color:#999;border-bottom-color:#999}
 .ev.gone img{opacity:.45}
 .past{color:#888}
 .past .dh{font-size:15px;border-bottom-color:#999}
