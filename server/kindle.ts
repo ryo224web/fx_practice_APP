@@ -223,7 +223,7 @@ export function renderKindle(all: EconEvent[], o: KindleOptions): string {
           s += past
             ? `<div class="ev ${cls}">${hm(g.at)} ${g.titles.map(esc).join('・')}</div>`
             : g.impact === 'High'
-              ? `<div class="ev ${cls}"><div class="tm">${o.pixel ? pixelText(hm(g.at), 36, '#000', 3 / 4) : hm(g.at)}<span class="cur">${g.cur}</span></div>${names}</div>`
+              ? `<div class="ev ${cls}"><div class="tm">${o.pixel ? pixelText(hm(g.at), 36, '#000', 1) : hm(g.at)}<span class="cur">${g.cur}</span></div>${names}</div>`
               : `<div class="ev ${cls}">${hm(g.at)} ★★ ${g.cur} ${g.titles.map(esc).join('・')}</div>`;
         }
         if (more > 0) s += `<div class="none">ほか ${more} 件</div>`;
