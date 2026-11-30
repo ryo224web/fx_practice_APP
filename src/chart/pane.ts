@@ -279,14 +279,22 @@ export class ChartPane {
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
       const d = this.drawings.selected();
       if (!b || !d) return;
+      // 太さ・線の種類・色・ロックは、⌘ + クリックで選んだ図形すべてに当てる（ほかは最後に選んだ図形だけ）
+      const all = this.drawings.selectedAll();
       if (b.dataset.w) {
-        d.width = Number(b.dataset.w);
-        // テキストは丸 4 つが文字の大きさの段階（4 隅で変えた大きさより優先）
-        if (d.kind === 'text') d.fontSize = TEXT_SIZES[d.width - 1];
+        const w = Number(b.dataset.w);
+        for (const x of all) {
+          x.width = w;
+          // テキストは丸 4 つが文字の大きさの段階（4 隅で変えた大きさより優先）
+          if (x.kind === 'text') x.fontSize = TEXT_SIZES[w - 1];
+        }
       }
-      if (b.dataset.s) d.style = b.dataset.s as LineKind;
+      if (b.dataset.s) for (const x of all) x.style = b.dataset.s as LineKind;
       if (b.dataset.ray) d.ray = !rayOn(d);
-      if (b.dataset.lock) d.locked = !d.locked;
+      if (b.dataset.lock) {
+        const on = !d.locked;
+        for (const x of all) x.locked = on;
+      }
       if (b.dataset.alert) d.alert = !d.alert;
       if (b.dataset.callout) {
         // ふつうの文字に戻すときは、今の見た目の位置に置く（吹き出しの本体はしっぽの先からの距離で持っているため）
@@ -296,8 +304,9 @@ export class ChartPane {
       }
       if (b.dataset.c !== undefined) {
         // 空なら描いた時間足の色に戻す
-        if (b.dataset.c) d.custom = b.dataset.c;
-        else delete d.custom;
+        for (const x of all)
+          if (b.dataset.c) x.custom = b.dataset.c;
+          else delete x.custom;
       }
       if (b.dataset.add) {
         // 「＋」: 色を選んで登録し、この図形にも当てる
@@ -307,7 +316,7 @@ export class ChartPane {
           const c = input.value.toLowerCase();
           const list = this.host.palette();
           if (!list.includes(c)) this.host.setPalette([...list, c]);
-          d.custom = c;
+          for (const x of all) x.custom = c;
           this.styleBarKey = '';
           this.drawings.onChange();
           this.drawings.refresh();

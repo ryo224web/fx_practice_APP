@@ -3552,6 +3552,7 @@ function setupControls() {
       if (tool === null) for (const x of panes) if (x.drawings.tool !== null) x.drawings.setTool(null);
       showTool(tool);
     };
+    p.drawings.onDeleteLines = (n) => toast(`つながった線を ${n} 本消しました（⌘Z で元に戻す）`);
     p.drawings.onChange = () => {
       const all = p.drawings.drawings;
       // 価格のアラートの線はプロジェクトに入れず、全部のプロジェクトで共通のアラートとして開発サーバーへ送る
@@ -4208,7 +4209,7 @@ function onKey(e: KeyboardEvent) {
     case 'Delete':
     case 'Backspace':
       // ポリラインを描いている途中なら最後の 1 本だけを取り消す。それ以外は選んでいる図形を消す
-      if (!panes.some((p) => p.drawings.undoPolyPoint()) && !panes.some((p) => p.drawings.deleteSelected())) return;
+      if (!panes.some((p) => p.drawings.undoPolyPoint()) && ![active, ...panes.filter((p) => p !== active)].some((p) => p.drawings.deleteSelected())) return;
       break;
     case 'Enter':
       // 描いている途中のポリラインを終える

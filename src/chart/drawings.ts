@@ -50,6 +50,8 @@ export interface Drawing {
   stampTf?: string;
   /** ロック（右上の欄の 🔒）。動かす・大きさを変える・消すができない（選んで太さ・色などを変えるのはできる）。全消去でも残す */
   locked?: boolean;
+  /** 同じポリラインで引いた線の印（Shift + 右クリックでまとめて消すため）。2026-11-30 より前の線には無い */
+  poly?: string;
   /** テキストの中身（改行も入る）。点は文字の左上 */
   text?: string;
   /** テキストの文字の大きさ（px）。4 隅のつまみで拡大・縮小する。無ければ太さ 1〜4 から（TEXT_SIZES） */
@@ -312,9 +314,58 @@ function channelOffset(a: Px, b: Px, c: Px | null | undefined): number {
   return c.y - base;
 }
 
+/**
+ * つながった線（Shift + 右クリックでまとめて消す）。同じポリラインで引いた線（poly が同じ）。
+ * poly の無い前の線は、同じ時間足で端の点がぴったり重なるものをたどる（時間足が違う線は、マグネットで同じ高値に
+ * 付いていても別の線とみなす）
+ */
+export function connectedLines(list: readonly Drawing[], id: string): Drawing[] {
+  const start = list.find((d) => d.id === id);
+  if (!start || start.kind !== 'trend') return [];
+  if (start.poly) return list.filter((d) => d.kind === 'trend' && d.poly === start.poly);
+  const key = (p: { t: number; p: number }) => `${p.t}:${p.p}`;
+  const rest = new Set(list.filter((d) => d.kind === 'trend' && !d.poly && d.tf === start.tf && d !== start));
+  const out = [start];
+  for (let k = 0; k < out.length; k++) {
+    const ends = new Set(out[k].points.map(key));
+    for (const d of rest)
+      if (d.points.some((p) => ends.has(key(p)))) {
+        out.push(d);
+        rest.delete(d);
+      }
+  }
+  return out;
+}
+
 export class DrawingManager implements ISeriesPrimitive<Time> {
   drawings: Drawing[] = [];
-  selectedId: string | null = null;
+  private mainId: string | null = null;
+  /** ⌘ + クリックで一緒に選んでいる図形（mainId のほかに）。2026-11-30 */
+  private also = new Set<string>();
+
+  get selectedId(): string | null {
+    return this.mainId;
+  }
+
+  /** 選び直すと、一緒に選んでいた図形は外れる */
+  set selectedId(id: string | null) {
+    this.mainId = id;
+    this.also.clear();
+  }
+
+  /** 選んでいる図形すべて */
+  selectedAll(): Drawing[] {
+    return this.drawings.filter((d) => d.id === this.mainId || this.also.has(d.id));
+  }
+
+  /** before（ドラッグの前に選んでいた図形）に id を足す・もうあれば外す */
+  private toggleSelect(id: string, before: string[]) {
+    const ids = before.includes(id) ? before.filter((x) => x !== id) : [...before, id];
+    this.selectedId = ids.pop() ?? null;
+    for (const x of ids) this.also.add(x);
+    this.refresh();
+  }
+
   /** 選んでいるツール。null は通常のカーソル */
   tool: DrawingKind | null = null;
   digits = 3;
@@ -355,6 +406,8 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
     creating: boolean;
     /** ⌘ を押しながらつかんで作ったコピーのとき、元の図形の ID（動かさずに離したらコピーをやめる） */
     copyOf?: string;
+    /** ⌘ を押しながらつかんだとき、選ぶ・外す図形と、その前に選んでいた図形（動かさずに離したら切り替える） */
+    toggle?: { id: string; before: string[] };
     /** テキストのつまみをつかんだときの枠（px）と文字の大きさ */
     text?: { x: number; y: number; w: number; h: number; size: number; boxW?: number; boxH?: number; mx: number; my: number };
   } | null = null;
@@ -518,6 +571,8 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
       this.finishPoly();
       return;
     }
+    // ⌘ + クリックで続けて選んでいるときは、ダブルクリックとみなさない（ロックなどが切り替わらないように）
+    if (e.metaKey && !this.tool) return;
     const m = this.tool ? null : this.mouse(e);
     const hit = m && this.hitDrawing(m.px);
     const d = hit && this.drawings.find((x) => x.id === hit.id);
@@ -679,7 +734,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
       pts.push(pt);
     }
     const segments: Drawing[] = [];
-    for (let k = 1; k < pts.length; k++) segments.push({ id: crypto.randomUUID(), kind: 'trend', points: [pts[k - 1], pts[k]], color: COLORS.trend, tf: d.tf });
+    for (let k = 1; k < pts.length; k++) segments.push({ id: crypto.randomUUID(), kind: 'trend', points: [pts[k - 1], pts[k]], color: COLORS.trend, tf: d.tf, poly: d.id });
     const at = this.drawings.indexOf(d);
     this.drawings = [...this.drawings.slice(0, at), ...segments, ...this.drawings.slice(at + 1)];
     // 描き終えたら何も選ばない（最後の 1 本が選ばれたままだと気になるため。2026-10-26）
@@ -704,8 +759,9 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
   }
 
   deleteSelected(): boolean {
-    if (!this.selectedId || this.selected()?.locked) return false;
-    this.drawings = this.drawings.filter((d) => d.id !== this.selectedId);
+    const ids = new Set(this.selectedAll().filter((d) => !d.locked).map((d) => d.id));
+    if (!ids.size) return false;
+    this.drawings = this.drawings.filter((d) => !ids.has(d.id));
     this.selectedId = null;
     this.onChange();
     this.refresh();
@@ -1469,14 +1525,20 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
 
     const hit = this.hitDrawing(m.px);
     const before = this.selectedId;
+    const beforeAll = this.selectedAll().map((x) => x.id);
+    // ⌘ を押しながら何も無い所を押しても、選んだものは外さない（ねらいが外れたときに選び直しにならないように）
+    if (!hit && e.metaKey) return;
+    const wasMulti = this.also.size > 0;
     this.selectedId = hit?.id ?? null;
     let d = hit ? this.drawings.find((x) => x.id === hit.id)! : null;
     // ⌘ を押しながら図形をつかんでドラッグすると、コピーを作って動かす（MT4 の Ctrl + ドラッグと同じ。2026-11-26）。
     // つまみではなく図形そのものをつかんだときだけ。ロックした図形もコピーはできる（コピーはロックしない）
     let copyOf: string | undefined;
-    if (hit && d && hit.handle === -1 && e.metaKey) {
+    if (hit && d && (hit.handle === -1 || d.locked) && e.metaKey) {
       const c: Drawing = { ...structuredClone(d), id: crypto.randomUUID(), created: Date.now() };
       delete c.locked;
+      // コピーは元のポリラインの仲間にしない
+      delete c.poly;
       copyOf = d.id;
       this.drawings.push(c);
       this.selectedId = c.id;
@@ -1488,18 +1550,19 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
       const box = at && this.textBoxes.get(d.id);
       this.drag = {
         id: d.id,
-        handle: hit.handle,
+        handle: copyOf ? -1 : hit.handle,
         start: { l: m.l, p: m.p },
         orig: d.points.map((pt) => ({ l: this.mapper.toLogical(pt.t), p: pt.p })),
         moved: false,
         creating: false,
         copyOf,
+        ...(e.metaKey ? { toggle: { id: hit.id, before: beforeAll } } : {}),
         ...(at && box ? { text: { x: at.x, y: at.y, w: box.w, h: box.h, size: this.textSizeOf(d), boxW: d.boxW, boxH: d.boxH, mx: m.px.x, my: m.px.y } } : {}),
       };
       e.stopPropagation();
       e.preventDefault();
     }
-    if (before !== this.selectedId) this.refresh();
+    if (before !== this.selectedId || wasMulti) this.refresh();
   }
 
   private onMove(e: MouseEvent) {
@@ -1585,8 +1648,10 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
       // 図形の配列はほかのチャートと同じものなので、その場で外す
       const k = this.drawings.findIndex((x) => x.id === drag.id);
       if (k >= 0) this.drawings.splice(k, 1);
-      this.selectedId = drag.copyOf;
-      this.refresh();
+    }
+    // ⌘ + クリック（動かしていない）: 選ぶ・外すを切り替える
+    if (drag.toggle && !drag.moved) {
+      this.toggleSelect(drag.toggle.id, drag.toggle.before);
       return;
     }
     if (drag.moved) this.onChange();
@@ -1633,9 +1698,30 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
     }
     e.preventDefault();
     e.stopPropagation();
+    if (e.shiftKey) {
+      const lines = connectedLines(this.drawings, hit.id);
+      if (lines.length > 1) {
+        this.deleteLines(lines);
+        return;
+      }
+    }
     this.selectedId = hit.id;
     this.deleteSelected();
   }
+
+  /** つながった線をまとめて消す（ロックした線は残す） */
+  private deleteLines(lines: Drawing[]) {
+    const ids = new Set(lines.filter((d) => !d.locked).map((d) => d.id));
+    if (!ids.size) return;
+    this.drawings = this.drawings.filter((d) => !ids.has(d.id));
+    this.selectedId = null;
+    this.onChange();
+    this.refresh();
+    this.onDeleteLines(ids.size);
+  }
+
+  /** つながった線をまとめて消したとき（消した本数） */
+  onDeleteLines: (n: number) => void = () => {};
 
   /** 何も無い所を右クリックしたとき（その所の時刻と価格） */
   onEmptyContext: (e: MouseEvent, pt: { t: number; p: number }) => void = () => {};
@@ -1711,7 +1797,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
   }
 
   private drawOne(ctx: CanvasRenderingContext2D, d: Drawing, pts: Px[], w: number, h: number) {
-    const sel = d.id === this.selectedId;
+    const sel = d.id === this.selectedId || this.also.has(d.id);
     ctx.save();
     const color = this.colorOf(d);
     ctx.strokeStyle = color;
