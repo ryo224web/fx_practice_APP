@@ -1,4 +1,4 @@
-import { decodeMonth, type PriceBars } from '../core/binfmt';
+import { decodeMonth, type PriceBars } from '../core/binfmt.ts';
 
 /** TitanFX（MT4 から書き出した 1 分足）の範囲。server/mt4Bars.ts が書く */
 export interface TitanInfo {

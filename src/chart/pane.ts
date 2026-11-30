@@ -339,6 +339,7 @@ export class ChartPane {
     this.drawings.onRefresh = () => this.renderStyleBar();
     this.indicators = new IndicatorLayer(this.chart);
     this.indicators.setConfig(indicators);
+    this.setupRciAlerts();
 
     el.addEventListener('mousedown', () => host.activate(this), true);
     el.addEventListener('mouseenter', () => host.lead(this));
@@ -721,6 +722,83 @@ export class ChartPane {
     const ts = this.chart.timeScale();
     ts.scrollToPosition(ts.options().rightOffset, false);
   }
+
+  /** RCI の欄の何も無い所の右クリック（その所の値と、その段に出している線） */
+  onRciContext: (e: MouseEvent, v: number, lines: { period: number; color: string }[]) => void = () => {};
+  /** RCI のアラートの線を動かした（done は離したとき）・右クリックで消した */
+  onRciMove: (id: string, v: number, done: boolean) => void = () => {};
+  onRciDelete: (id: string) => void = () => {};
+
+  /** マウスの所の RCI の段 */
+  private rciAtMouse(e: MouseEvent) {
+    for (const ov of this.indicators.rciOverlays) {
+      const el = ov.series?.getPane().getHTMLElement();
+      const r = el?.getBoundingClientRect();
+      if (!r || e.clientY < r.top || e.clientY > r.bottom) continue;
+      const x = e.clientX - this.el.getBoundingClientRect().left;
+      if (x < 0 || x > this.chart.timeScale().width()) return null;
+      const v = ov.series!.coordinateToPrice(e.clientY - r.top);
+      return v === null ? null : { ov, v: v as number, top: r.top, hit: ov.hit(x, e.clientY - r.top) };
+    }
+    return null;
+  }
+
+  private setupRciAlerts() {
+    this.el.addEventListener(
+      'contextmenu',
+      (e) => {
+        const m = this.rciAtMouse(e);
+        if (!m) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.host.activate(this);
+        if (m.hit) this.onRciDelete(m.hit.id);
+        else this.onRciContext(e, m.v, m.ov.lines);
+      },
+      true,
+    );
+    // つかんで動かしている間は、チャートの部品に渡さない（横へ動いてしまうため）
+    const grab = (e: MouseEvent) => {
+      const m = e.button === 0 ? this.rciAtMouse(e) : null;
+      if (!m?.hit) return false;
+      e.preventDefault();
+      e.stopPropagation();
+      return m;
+    };
+    this.el.addEventListener('pointerdown', (e) => void grab(e), true);
+    this.el.addEventListener(
+      'mousedown',
+      (e) => {
+        const m = grab(e);
+        if (!m) return;
+        const id = m.hit!.id;
+        let moved = false;
+        const at = (ev: MouseEvent) => m.ov.series?.coordinateToPrice(ev.clientY - m.top) ?? null;
+        const move = (ev: MouseEvent) => {
+          const v = at(ev);
+          if (!moved && Math.abs(ev.clientY - e.clientY) < 3) return;
+          moved = true;
+          if (v !== null) this.onRciMove(id, v, false);
+        };
+        const up = (ev: MouseEvent) => {
+          window.removeEventListener('mousemove', move);
+          window.removeEventListener('mouseup', up);
+          const v = at(ev);
+          if (moved && v !== null) this.onRciMove(id, v, true);
+        };
+        window.addEventListener('mousemove', move);
+        window.addEventListener('mouseup', up);
+      },
+      true,
+    );
+    this.el.addEventListener('mousemove', (e) => {
+      const over = !e.buttons && !!this.rciAtMouse(e)?.hit;
+      if (over) this.el.style.cursor = 'ns-resize';
+      else if (this.rciCursor) this.el.style.cursor = '';
+      this.rciCursor = over;
+    });
+  }
+  private rciCursor = false;
 
   /** ローソク足の欄に見えている価格の幅（上端 − 下端）。描く前は null */
   visiblePriceSpan(): number | null {

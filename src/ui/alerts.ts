@@ -4,21 +4,21 @@
 
 let audio: AudioContext | null = null;
 
-/** 「ピロン」と 2 回鳴らす（音のファイルは使わない） */
+/** 「ピロン」と 3 回鳴らす（音のファイルは使わない） */
 export function beep() {
   try {
     audio ??= new AudioContext();
     const ctx = audio;
     if (ctx.state === 'suspended') void ctx.resume();
     const t0 = ctx.currentTime;
-    for (const [i, f] of [880, 1320, 880, 1320].entries()) {
+    for (const [i, f] of [880, 1320, 880, 1320, 880, 1320].entries()) {
       const o = ctx.createOscillator();
       const g = ctx.createGain();
       o.type = 'sine';
       o.frequency.value = f;
-      const t = t0 + i * 0.16 + (i >= 2 ? 0.25 : 0);
+      const t = t0 + i * 0.16 + Math.floor(i / 2) * 0.25;
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.25, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.45, t + 0.01);
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
       o.connect(g).connect(ctx.destination);
       o.start(t);

@@ -7,6 +7,7 @@
 // 置き場所: プロジェクトの保存先の alerts.json（Dropbox。どの Mac でも同じ）
 //   GET  /api/alerts            → { alerts: Alert[] }
 //   PUT  /api/alerts/<銘柄>      { alerts: Alert[] } その銘柄のアラートを丸ごと置き換える（FP で置く・動かす・消すたび）
+//                                （RCI のアラートは ?kind=rci。価格と RCI は別々に置き換える）
 //   GET  /api/alerts/stream     Server-Sent Events。{ type: 'list', alerts } をつないだときと変わるたび、{ type: 'fired', alert, price } を鳴ったとき
 
 import { execFile } from 'node:child_process';
@@ -25,7 +26,19 @@ export interface PriceAlert {
   /** 置いた時間足と日時 */
   tf?: string;
   created?: number;
+  /** RCI のアラート（2026-11-30）。このとき p は RCI の値（inside なら ± の幅）、tf は RCI の時間足 */
+  rci?: { period: number; inside?: boolean };
 }
+
+/** RCI の値が prev から cur へ動いたとき、アラートに当たったか */
+export function rciHit(a: Pick<PriceAlert, 'p' | 'rci'>, prev: number, cur: number): boolean {
+  if (a.rci?.inside) return Math.abs(prev) > a.p && Math.abs(cur) <= a.p;
+  return (prev < a.p && cur >= a.p) || (prev > a.p && cur <= a.p);
+}
+
+/** 価格がこれより長く途切れたら（起動した・スリープした）、抜けた足が埋まるまで RCI を見るのを待つ */
+const RCI_GAP_MS = 120_000;
+const RCI_WARM_MS = 60_000;
 
 export interface AlertTick {
   bid: number;
@@ -83,6 +96,11 @@ export class AlertBook {
   private last = new Map<string, AlertTick>();
   /** 鳴らして外したアラート（古い画面が一覧を送り直しても、生き返らせない） */
   private fired = new Set<string>();
+  /** RCI のアラートの ID → 前に見た値 */
+  private rciPrev = new Map<string, { key: string; v: number }>();
+  /** 銘柄 → 前に価格が届いた時刻と、RCI を見始める時刻 */
+  private rciSeen = new Map<string, { at: number; from: number; bar: number; barAt: number }>();
+  private rciBusy = new Set<string>();
   readonly subs = new Set<(e: AlertEvent) => void>();
 
   constructor(
@@ -140,13 +158,14 @@ export class AlertBook {
     for (const s of this.subs) s(e);
   }
 
-  /** その銘柄のアラートを丸ごと置き換える */
-  async replace(sym: string, list: PriceAlert[]) {
+  /** その銘柄の価格（kind が rci なら RCI）のアラートを丸ごと置き換える */
+  async replace(sym: string, list: PriceAlert[], kind: 'price' | 'rci' = 'price') {
     await this.ready();
     const mine = list
       .filter((a) => a && typeof a.id === 'string' && Number.isFinite(a.p) && !this.fired.has(a.id))
-      .map((a) => ({ id: a.id, sym, p: a.p, t: Number.isFinite(a.t) ? a.t : Date.now(), ...(a.tf ? { tf: a.tf } : {}), ...(a.created ? { created: a.created } : {}) }));
-    this.alerts = [...this.alerts.filter((a) => a.sym !== sym), ...mine];
+      .filter((a) => (kind === 'rci' ? !!a.rci && Number.isInteger(a.rci.period) && a.rci.period >= 2 && !!a.tf : !a.rci))
+      .map((a) => ({ id: a.id, sym, p: a.p, t: Number.isFinite(a.t) ? a.t : Date.now(), ...(a.tf ? { tf: a.tf } : {}), ...(a.created ? { created: a.created } : {}), ...(a.rci ? { rci: { period: a.rci.period, ...(a.rci.inside ? { inside: true } : {}) } } : {}) }));
+    this.alerts = [...this.alerts.filter((a) => a.sym !== sym || !!a.rci !== (kind === 'rci')), ...mine];
     await this.save();
     this.emit({ type: 'list', alerts: this.alerts });
   }
@@ -159,7 +178,7 @@ export class AlertBook {
     const range = passedRange(this.last.get(sym) ?? null, tick);
     this.last.set(sym, { bid: tick.bid, bar: tick.bar ? { t: tick.bar.t, h: tick.bar.h, l: tick.bar.l } : null });
     if (!range) return;
-    const hit = this.alerts.filter((a) => a.sym === sym && a.p >= range.lo && a.p <= range.hi);
+    const hit = this.alerts.filter((a) => a.sym === sym && !a.rci && a.p >= range.lo && a.p <= range.hi);
     if (!hit.length) return;
     this.alerts = this.alerts.filter((a) => !hit.includes(a));
     for (const a of hit) {
@@ -174,8 +193,53 @@ export class AlertBook {
     this.emit({ type: 'list', alerts: this.alerts });
   }
 
-  /** /api/alerts の入口 */
-  async handle(req: IncomingMessage, res: ServerResponse, sub: string) {
+  /**
+   * 価格が届いたとき、その銘柄の RCI のアラートを見る（前に見た値と比べるので、置いた直後・起動した直後の 1 回目では鳴らさない）。
+   * latest は取り込み済みの最後の 1 分足、valueOf は今の RCI の値（足りなければ NaN）
+   */
+  async checkRci(sym: string, tick: AlertTick, latest: number | null, valueOf: (tf: string, period: number) => Promise<number>, now = Date.now()) {
+    await this.loaded;
+    if (this.loadError || !tick.bar || !(tick.bid > 0)) return;
+    let s = this.rciSeen.get(sym);
+    if (!s || now - s.at > RCI_GAP_MS) s = { at: now, from: now + RCI_WARM_MS, bar: NaN, barAt: now };
+    s.at = now;
+    if (s.bar !== tick.bar.t) {
+      s.bar = tick.bar.t;
+      s.barAt = now;
+    }
+    this.rciSeen.set(sym, s);
+    const mine = this.alerts.filter((a) => a.sym === sym && a.rci && a.tf);
+    for (const a of mine) if (now < s.from) this.rciPrev.delete(a.id);
+    if (!mine.length || now < s.from || this.rciBusy.has(sym)) return;
+    // 足の変わり目は、終わった 1 分足が取り込まれるのを待つ（その分が無いと、前の足の終値が少し違う）。5 秒たっても無ければ取引が無かった
+    if ((latest ?? -Infinity) < tick.bar.t - 60_000 && now - s.barAt < 5000) return;
+    this.rciBusy.add(sym);
+    try {
+      for (const a of mine) {
+        const v = await valueOf(a.tf!, a.rci!.period);
+        if (!Number.isFinite(v)) continue;
+        const key = `${a.p}:${!!a.rci!.inside}:${a.tf}:${a.rci!.period}`;
+        const prev = this.rciPrev.get(a.id);
+        this.rciPrev.set(a.id, { key, v });
+        // 計算している間に消した・動かしたものは鳴らさない
+        if (prev?.key !== key || !this.alerts.includes(a) || !rciHit(a, prev.v, v)) continue;
+        this.alerts = this.alerts.filter((x) => x !== a);
+        this.rciPrev.delete(a.id);
+        this.fired.add(a.id);
+        const title = `${sym.toUpperCase()} ${a.tf} RCI${a.rci!.period}`;
+        const body = `${a.rci!.inside ? `±${a.p} の内側に入りました` : `${a.p} に来ました`}（今 ${v.toFixed(1)}）`;
+        this.notify(title, body);
+        this.emit({ type: 'fired', alert: a, price: v, title, body });
+        await this.save();
+        this.emit({ type: 'list', alerts: this.alerts });
+      }
+    } finally {
+      this.rciBusy.delete(sym);
+    }
+  }
+
+  /** /api/alerts の入口（kind は ?kind=rci のとき rci） */
+  async handle(req: IncomingMessage, res: ServerResponse, sub: string, kind: 'price' | 'rci' = 'price') {
     const json = (status: number, v: unknown) => {
       res.statusCode = status;
       res.setHeader('Content-Type', 'application/json');
@@ -201,7 +265,7 @@ export class AlertBook {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c as Buffer);
       const b = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as { alerts?: PriceAlert[] };
-      await this.replace(m[1], Array.isArray(b.alerts) ? b.alerts : []);
+      await this.replace(m[1], Array.isArray(b.alerts) ? b.alerts : [], kind);
       return json(200, { ok: true });
     }
     return json(404, { error: 'not found' });

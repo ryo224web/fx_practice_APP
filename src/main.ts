@@ -1,3 +1,4 @@
+import { snapRci } from './chart/rciAlerts';
 import { type CandlestickData, type Time, type UTCTimestamp } from 'lightweight-charts';
 import { commandIndex, KEY_COMMANDS, keyLabel, keyOf, resolveKeymap } from './ui/keys';
 import { defaultLineWidth, DEFAULT_PALETTE, DEFAULT_TF_COLORS, DRAWING_LABELS, FIBO_EXP_LEVELS, FIBO_LEVELS, levelsFromPercents, type Drawing, type DrawingKind, type LineKind } from './chart/drawings';
@@ -557,6 +558,7 @@ function backBars(n: number) {
 
 /** 今の時間足で 1 本進む（作りかけの足なら、その足の終わりまで） */
 function stepBar(dir: 1 | -1) {
+  if (keptLive()) return;
   exitPeek();
   if (dir < 0) {
     if (traveling) queuedBack++;
@@ -568,6 +570,17 @@ function stepBar(dir: 1 | -1) {
   const k = lastLE(agg.starts, cursor);
   const endOf = (j: number) => (j + 1 < agg.starts.length ? agg.starts[j + 1] - 1 : md.bid.length - 1);
   goTo(cursor < endOf(k) ? endOf(k) : endOf(k + 1));
+}
+
+function togglePlay() {
+  if (keptLive()) return;
+  setPlaying(!playing);
+}
+
+/** 1 分進む・戻る */
+function stepMin(dir: 1 | -1) {
+  if (keptLive()) return;
+  goTo(cursor + dir);
 }
 
 function setPlaying(on: boolean) {
@@ -624,14 +637,14 @@ let alertState: { sym: string; rciIn: boolean | null; rciBar: number } | null = 
 // 開発サーバーが T580 から届く全銘柄の価格で見張り、届いたら Mac の通知を出して外す（server/priceAlerts.ts）。
 // FP はアラートを「今の銘柄のチャートの、アラートの付いた水平線」として出し、置く・動かす・消すたびにその銘柄の一覧を送る。
 // どのプロジェクトを開いていても、ライブでなくても鳴る（FX Practice を開いている＝開発サーバーが動いている間）
-type PriceAlert = { id: string; sym: string; p: number; t: number; tf?: string; created?: number };
+type PriceAlert = { id: string; sym: string; p: number; t: number; tf?: string; created?: number; rci?: { period: number; inside?: boolean } };
 let priceAlerts: PriceAlert[] = [];
 let alertsLoaded = false;
 const isAlertLine = (d: Drawing) => d.kind === 'hline' && !!d.alert;
 
 function alertDrawings(sym: string): Drawing[] {
   return priceAlerts
-    .filter((a) => a.sym === sym)
+    .filter((a) => a.sym === sym && !a.rci)
     .map((a) => ({ id: a.id, kind: 'hline' as const, alert: true, points: [{ t: a.t, p: a.p }], color: '#e5a50a', tf: a.tf, created: a.created }));
 }
 
@@ -643,8 +656,8 @@ function withAlerts(list: Drawing[]): Drawing[] {
 const alertKey = (list: { id: string; p: number }[]) => JSON.stringify(list.map((a) => [a.id, a.p]).sort());
 const lineKey = (list: Drawing[]) => alertKey(list.filter(isAlertLine).map((d) => ({ id: d.id, p: d.points[0].p })));
 
-function putAlerts(sym: string, list: PriceAlert[]) {
-  void fetch(`/api/alerts/${sym}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ alerts: list }) }).catch(() =>
+function putAlerts(sym: string, list: PriceAlert[], kind: 'price' | 'rci' = 'price') {
+  void fetch(`/api/alerts/${sym}${kind === 'rci' ? '?kind=rci' : ''}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ alerts: list }) }).catch(() =>
     toast('アラートを保存できませんでした（開発サーバーに届きません）'),
   );
 }
@@ -653,8 +666,8 @@ function putAlerts(sym: string, list: PriceAlert[]) {
 function syncAlertsFrom(all: Drawing[]) {
   if (!alertsLoaded) return;
   const mine = all.filter(isAlertLine).map((d) => ({ id: d.id, sym: md.symbol, p: d.points[0].p, t: d.points[0].t, tf: d.tf, created: d.created }));
-  if (alertKey(mine) === alertKey(priceAlerts.filter((a) => a.sym === md.symbol))) return;
-  priceAlerts = [...priceAlerts.filter((a) => a.sym !== md.symbol), ...mine];
+  if (alertKey(mine) === alertKey(priceAlerts.filter((a) => a.sym === md.symbol && !a.rci))) return;
+  priceAlerts = [...priceAlerts.filter((a) => a.sym !== md.symbol || a.rci), ...mine];
   putAlerts(md.symbol, mine);
 }
 
@@ -670,16 +683,54 @@ function showAlertsOnCharts() {
   }
 }
 
+// ---- RCI のアラート（RCI の欄で右クリックして置く。2026-11-30）----
+// 価格のアラートと同じ所（開発サーバーの alerts.json）に持ち、置いた銘柄・時間足・期間の RCI を開発サーバーが見張る
+const rciAlertsOf = (sym: string) => priceAlerts.filter((a) => a.sym === sym && a.rci);
+const showRciAlerts = () => panes.forEach((p) => p.indicators.rciOverlays.forEach((o) => o.refresh()));
+
+function setRciAlerts(list: PriceAlert[], send = true) {
+  const sym = md.symbol;
+  priceAlerts = [...priceAlerts.filter((a) => a.sym !== sym || !a.rci), ...list];
+  showRciAlerts();
+  if (send) putAlerts(sym, list, 'rci');
+}
+
+/** 置く値。内側のアラートは ± の幅なので 1 以上 */
+const rciLevel = (v: number, inside?: boolean) => (inside ? Math.max(1, Math.abs(snapRci(v))) : snapRci(v));
+
+function setupRciPane(p: ChartPane) {
+  p.indicators.rciAlerts = () =>
+    rciAlertsOf(md.symbol)
+      .filter((a) => a.tf === p.tf)
+      .map((a) => ({ id: a.id, period: a.rci!.period, level: a.p, inside: !!a.rci!.inside }));
+  p.onRciContext = (e, v, lines) => {
+    if (!alertsLoaded) return toast('アラートの一覧を読めていません（開発サーバーに届きません）');
+    const sym = md.symbol;
+    const add = (period: number, inside: boolean) => {
+      if (md.symbol !== sym) return;
+      const a: PriceAlert = { id: crypto.randomUUID(), sym, p: rciLevel(v, inside), t: md.bid[cursor].t, tf: p.tf, created: Date.now(), rci: { period, ...(inside ? { inside } : {}) } };
+      setRciAlerts([...rciAlertsOf(sym), a]);
+    };
+    const periods = [...new Set(lines.map((l) => l.period))];
+    showMenu(e.clientX, e.clientY, [
+      ...periods.map((n): [string, () => void] => [`🔔 RCI${n} が ${rciLevel(v)} に来たら`, () => add(n, false)]),
+      ...periods.map((n): [string, () => void] => [`🔔 RCI${n} が ±${rciLevel(v, true)} の内側に入ったら`, () => add(n, true)]),
+    ]);
+  };
+  p.onRciMove = (id, v, done) => setRciAlerts(rciAlertsOf(md.symbol).map((a) => (a.id === id ? { ...a, p: rciLevel(v, a.rci!.inside) } : a)), done);
+  p.onRciDelete = (id) => setRciAlerts(rciAlertsOf(md.symbol).filter((a) => a.id !== id));
+}
+
 /** 前はプロジェクトの図形に持っていたアラートの線を、共通のアラートへ移す（1 回だけ） */
 function moveProjectAlerts() {
   let moved = 0;
   for (const [sym, list] of Object.entries(state.drawings)) {
     const lines = (list ?? []).filter(isAlertLine);
     if (!lines.length) continue;
-    const have = priceAlerts.filter((a) => a.sym === sym);
+    const have = priceAlerts.filter((a) => a.sym === sym && !a.rci);
     const add = lines.filter((d) => !have.some((a) => a.id === d.id)).map((d) => ({ id: d.id, sym, p: d.points[0].p, t: d.points[0].t, tf: d.tf, created: d.created }));
     const merged = [...have, ...add];
-    priceAlerts = [...priceAlerts.filter((a) => a.sym !== sym), ...merged];
+    priceAlerts = [...priceAlerts.filter((a) => a.sym !== sym || a.rci), ...merged];
     putAlerts(sym, merged);
     state.drawings[sym] = list.filter((d) => !isAlertLine(d));
     moved += lines.length;
@@ -703,6 +754,7 @@ function watchPriceAlerts() {
         moveProjectAlerts();
       }
       showAlertsOnCharts();
+      showRciAlerts();
     } else if (e.type === 'fired') {
       // Mac の通知は開発サーバーがもう出している。ここは音と画面の知らせだけ
       fireAlert(e.title, e.body, `line:${e.alert.id}`, toast, false);
@@ -760,6 +812,39 @@ function setLive(on: boolean) {
     for (const p of panes) p.setCountdown(null);
     closeLiveStream();
   } else openLiveStream();
+  syncAlwaysLive();
+}
+
+// ---- いつもライブ（プロジェクトごと。2026-11-30）----
+// ライブはプロジェクトに保存しないので、開き直し・切り替え・自動の読み直しで黙って外れ、Space や ← の押し間違いでも外れていた
+
+/** ● ライブの横のスイッチと「ライブ停止中」の帯 */
+function syncAlwaysLive() {
+  $('#live').classList.toggle('always', !!state.alwaysLive);
+  $('#live-banner').hidden = !state.alwaysLive || live;
+}
+
+/** いつもライブの間は、再生・1 本進む/戻るを受け付けない（受け付けなかったら true） */
+function keptLive(): boolean {
+  if (!state.alwaysLive || !live) return false;
+  toast('いつもライブ中です（止めるときは「● ライブ」をクリック）');
+  return true;
+}
+
+function toggleAlwaysLive() {
+  if (!state.alwaysLive) {
+    // 最新まで進むので、過去の検証で間違って入れないように確かめる
+    if (!live && !mt4Mode() && test().actions.length > 0 && !confirm('このプロジェクトには仮想の取引があります。「いつもライブ」にすると、最新の足まで進みます（開くたびに）。\n\n入れますか？')) return;
+    state.alwaysLive = true;
+    setLive(true);
+    void pollBars();
+    toast('このプロジェクトは「いつもライブ」にしました（もう一度スイッチを押すと解除）');
+  } else {
+    state.alwaysLive = undefined;
+    toast('「いつもライブ」を解除しました');
+  }
+  syncAlwaysLive();
+  save(true);
 }
 
 /** ライブ: 直接届いた今の価格を見る（1 秒ごと） */
@@ -1659,8 +1744,18 @@ $('#nt-start-btn').addEventListener('click', async () => {
   if (!(spread >= 0)) return void ($('#nt-error').textContent = 'スプレッドを確認してください（0 以上）');
   const source = $<HTMLSelectElement>('#nt-source').value === 'mt4' ? 'mt4' : 'virtual';
   const err = await startTest($<HTMLSelectElement>('#nt-symbol').value || md.symbol, start, balance, leverage, spread, source);
+  // 新しい検証は決めた日時から始めるので、最新まで進まないようにライブも「いつもライブ」も外す
   if (err) $('#nt-error').textContent = err;
-  else $<HTMLDialogElement>('#newtest-dialog').close();
+  else {
+    setLive(false);
+    if (state.alwaysLive) {
+      state.alwaysLive = undefined;
+      toast('新しい検証を始めたので「いつもライブ」を解除しました');
+    }
+    syncAlwaysLive();
+    save(true);
+  }
+  if (!err) $<HTMLDialogElement>('#newtest-dialog').close();
 });
 
 
@@ -2215,6 +2310,8 @@ async function jumpToTrade(ticket: number) {
     await showTradeRange(ticket, openUtc, closeUtc, { side: t.side, entry: t.openPrice, sl: t.sl, tp: t.tp, closePrice: closed ? t.closePrice : null });
     return;
   }
+  // 建てたばかりで、その足がまだ届いていない取引。移るとライブが外れるので待ってもらう
+  if (state.alwaysLive && live) return toast('エントリーの足がまだ届いていません（1 分ほどで表示できます）');
   await travel(Math.floor(openUtc / 60_000) * 60_000 - 60_000);
 }
 
@@ -2684,7 +2781,7 @@ function levelRow(v: number | '') {
 }
 
 // ---------------- 設定（5 つの画面をタブで切り替える） ----------------
-type SettingsTab = 'ind' | 'color' | 'levels' | 'tpl' | 'keys';
+type SettingsTab = 'ind' | 'color' | 'levels' | 'tpl' | 'keys' | 'notify';
 const SETTINGS_DIALOG: Record<SettingsTab, { dialog: string; apply: string }> = {
   ind: { dialog: '#ind-dialog', apply: '#ind-apply' },
   color: { dialog: '#color-dialog', apply: '#color-apply' },
@@ -2692,6 +2789,8 @@ const SETTINGS_DIALOG: Record<SettingsTab, { dialog: string; apply: string }> = 
   // 定型は保存・当てるをその場でするので、適用するものが無い（移るときは閉じるだけ）
   tpl: { dialog: '#tpl-dialog', apply: '' },
   keys: { dialog: '#keys-dialog', apply: '#keys-apply' },
+  // その場で保存するので、適用するものが無い
+  notify: { dialog: '#notify-dialog', apply: '' },
 };
 /** 最後に開いた設定のタブ（ツールバーの ⚙ で、そこから開く） */
 let lastSettingsTab: SettingsTab = 'ind';
@@ -2702,7 +2801,27 @@ function openSettings(tab: SettingsTab) {
   else if (tab === 'color') openColorDialog(state.tfColors ?? {});
   else if (tab === 'levels') openLevelsDialog();
   else if (tab === 'tpl') void openTemplates();
+  else if (tab === 'notify') void openNotifyDialog();
   else openKeysDialog();
+}
+
+/** 設定の「通知」: アラートを LINE にも送るか（共通の設定の lineAlert。送るのは開発サーバー。server/line.ts） */
+let lineAlert = false;
+async function showLineStatus(head = '') {
+  const el = $('#line-status');
+  el.textContent = `${head} 確かめています…`;
+  const u = (await fetch('/api/line', { cache: 'no-store' })
+    .then((r) => r.json())
+    .catch(() => null)) as { configured: boolean; limit?: number | null; used?: number; error?: string } | null;
+  el.textContent = `${head} ${
+    !u ? '開発サーバーに届きません' : !u.configured ? 'この Mac のキーチェーンに LINE の設定がありません' : u.error ? u.error : u.limit == null ? `今月 ${u.used} 通` : `今月 ${u.used} / ${u.limit} 通（あと ${Math.max(0, u.limit - (u.used ?? 0))} 通）`
+  }`;
+}
+async function openNotifyDialog() {
+  $<HTMLInputElement>('#line-on').checked = lineAlert;
+  const dlg = $<HTMLDialogElement>('#notify-dialog');
+  if (!dlg.open) dlg.showModal();
+  await showLineStatus();
 }
 
 /** タブを押したとき: 今の画面の変更を適用してから、ほかの画面を開く（適用できなければ移らない） */
@@ -3271,7 +3390,7 @@ function setupProjects() {
           );
         },
       ],
-      ['複製', () => reloadInto(() => createProject(`${currentMeta().name} のコピー`, structuredClone(state), currentMeta().folder))],
+      ['複製', () => reloadInto(() => createProject(`${currentMeta().name} のコピー`, { ...structuredClone(state), alwaysLive: undefined }, currentMeta().folder))],
       [
         'ファイルに書き出す',
         () => {
@@ -3486,6 +3605,7 @@ function createPanes() {
         ['☑ トレード済みの印', () => p.drawings.addStamp(pt)],
       ]);
     };
+    setupRciPane(p);
     p.setRightOffset(state.rightOffset ?? 12);
     return p;
   });
@@ -3647,7 +3767,7 @@ function setupControls() {
     save();
   });
 
-  playBtn.addEventListener('click', () => setPlaying(!playing));
+  playBtn.addEventListener('click', togglePlay);
   $('#peek-exit').addEventListener('click', () => clearTradeHighlight());
   // 画面（設定・注文・新しい検証など）は、外の暗い所をクリックすると閉じる（キャンセルと同じ。Esc と同じく、変えた所は適用しない。2026-11-21）。
   // 押した所と離した所の両方が外のときだけ（入力欄の文字を選んでいて外で離したときは閉じない）
@@ -3676,14 +3796,24 @@ function setupControls() {
     applyTradeRR();
     void saveAppSettings({ tradeRR });
   });
-  $('#live').addEventListener('click', () => {
+  $('#live').addEventListener('click', (e) => {
+    // 横のスイッチは「いつもライブ」の入・切
+    if ((e.target as Element).closest('.live-sw')) return toggleAlwaysLive();
     if (live) return setLive(false);
     if (!manifest?.symbols[md.symbol]?.titan) toast('この銘柄は MT4 の 1 分足がまだ届いていないので、手元のデータの最後まで進むだけです');
     setLive(true);
     void pollBars();
   });
-  $('#fwd-bar').addEventListener('click', (e) => (e.shiftKey ? goTo(cursor + 1) : stepBar(1)));
-  $('#back-bar').addEventListener('click', (e) => (e.shiftKey ? goTo(cursor - 1) : stepBar(-1)));
+  $('#live').addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    toggleAlwaysLive();
+  });
+  $('#live-resume').addEventListener('click', () => {
+    setLive(true);
+    void pollBars();
+  });
+  $('#fwd-bar').addEventListener('click', (e) => (e.shiftKey ? stepMin(1) : stepBar(1)));
+  $('#back-bar').addEventListener('click', (e) => (e.shiftKey ? stepMin(-1) : stepBar(-1)));
   speedEl.addEventListener('input', () => {
     state.speed = Number(speedEl.value);
     $('#speed-label').textContent = speedLabel(SPEEDS[state.speed]);
@@ -3841,6 +3971,20 @@ function setupControls() {
   document.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('.set-tabs [data-set]');
     if (b) switchSettings(b.dataset.set as SettingsTab);
+  });
+  $('#line-on').addEventListener('change', (e) => {
+    lineAlert = (e.target as HTMLInputElement).checked;
+    void saveAppSettings({ lineAlert });
+  });
+  $('#line-test').addEventListener('click', async () => {
+    const b = $<HTMLButtonElement>('#line-test');
+    b.disabled = true;
+    const r = (await fetch('/api/line', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      .then((x) => x.json())
+      .catch(() => ({ error: '開発サーバーに届きません' }))) as { ok?: boolean; error?: string };
+    b.disabled = false;
+    if (r.ok) await showLineStatus('送りました。');
+    else $('#line-status').textContent = `送れませんでした: ${r.error}`;
   });
   $('#color-reset').addEventListener('click', () => openColorDialog({}, {}));
   $('#color-apply').addEventListener('click', () => {
@@ -4018,6 +4162,10 @@ function showMenu(x: number, y: number, items: [string, () => void][]) {
   ctxMenu.style.left = `${x}px`;
   ctxMenu.style.top = `${y}px`;
   ctxMenu.hidden = false;
+  // 下・右にはみ出すときは、収まる所へ寄せる（RCI の欄は画面の下の方にある）
+  const r = ctxMenu.getBoundingClientRect();
+  ctxMenu.style.left = `${Math.max(0, Math.min(x, innerWidth - r.width - 4))}px`;
+  ctxMenu.style.top = `${Math.max(0, Math.min(y, innerHeight - r.height - 4))}px`;
 }
 
 async function jump() {
@@ -4124,7 +4272,7 @@ function runCommand(id: string) {
   if (id.startsWith('tool:')) return toggleTool(id.slice(5) as DrawingKind);
   switch (id) {
     case 'play':
-      return setPlaying(!playing);
+      return togglePlay();
     case 'reviewPrev':
       return stepReview(-1);
     case 'reviewNext':
@@ -4134,9 +4282,9 @@ function runCommand(id: string) {
     case 'back':
       return stepBar(-1);
     case 'fwdMin':
-      return goTo(cursor + 1);
+      return stepMin(1);
     case 'backMin':
-      return goTo(cursor - 1);
+      return stepMin(-1);
     case 'tfUp':
     case 'tfDown': {
       // 隠した時間足は飛ばす（今の時間足が隠したものでも、その前後の表示している時間足へ）
@@ -4445,6 +4593,7 @@ async function start() {
   tagPickerSize = settings.tagPickerSize ?? null;
   countdownStyle = settings.countdown ?? DEFAULT_COUNTDOWN;
   tradeRR = settings.tradeRR ?? true;
+  lineAlert = !!settings.lineAlert;
   statsHours = settings.statsHours ?? ALL_HOURS;
   rciZoneCfg = { ...DEFAULT_RCI_ZONE, ...settings.rciZone };
   $<HTMLInputElement>('#trade-rr').checked = tradeRR;
@@ -4504,6 +4653,9 @@ async function start() {
   updateStatus(Math.round(performance.now()));
   // 表示が出てから、インジケーターに必要な過去のデータを裏で読み込む（R1 の 1 秒を守るため後回し）
   setTimeout(() => void ensureIndicatorHistory(), 0);
+  syncAlwaysLive();
+  // 表示が出てから始める（R1）。遠い過去にいれば、読みながら最新まで進む
+  if (state.alwaysLive) setTimeout(() => setLive(true), 0);
   watchOtherDevices();
   watchPriceAlerts();
   if (store.lockedBy) toast(`このプロジェクトは別の機器（${store.lockedBy}）でも開いているようです。同時に使うと保存がぶつかります（Dropbox の競合コピーや、片方の変更が消えることがあります）`);

@@ -61,6 +61,7 @@
     <main id="chart-area">
       <div id="charts" class="layout-1"></div>
       <div id="chart-banners">
+        <div id="live-banner" hidden><span>ライブ停止中</span><button type="button" id="live-resume">ライブに戻る</button></div>
         <div id="peek-banner" hidden><span></span><button type="button" id="peek-exit">今の時刻に戻る（Esc）</button></div>
         <div id="review-bar" hidden title="成績タブで押した注文番号の並びを、ここで順に見る（キーは初め , と .）"><span id="review-label"></span><button type="button" id="review-prev" title="前の取引（,）">◀</button><b id="review-pos"></b><button type="button" id="review-next" title="次の取引（.）">▶</button><button type="button" id="review-close" title="この並びを閉じる">✕</button></div>
       </div>
@@ -98,7 +99,7 @@
       <button id="back-bar" title="1 本戻る（Z か ←。Shift+← で 1 分）">◀</button>
       <button id="play" title="再生・一時停止（Space）">▶</button>
       <button id="fwd-bar" title="1 本進む（C か →。Shift+→ で 1 分）">▶|</button>
-      <button id="live" title="ライブ: 最新の足まで進み、MT4 から新しい 1 分足が届くたびに自動で進む（本物のチャートのように。1〜2 分遅れ）。再生・戻る・移動でやめる">● ライブ</button>
+      <button id="live" title="ライブ: 最新の足まで進み、MT4 から新しい 1 分足が届くたびに自動で進む（本物のチャートのように。1〜2 分遅れ）。再生・戻る・移動でやめる。スイッチか右クリックで「いつもライブ」（このプロジェクトは開いたらライブで始まり、キーの押し間違いで外れない）の入・切">● ライブ<span class="live-sw"></span></button>
       <label class="speed" title="1 秒に、今のチャートの時間足で何本進むか（どの時間足でも同じ見た目の速さ）">速度 <input id="speed" type="range" min="0" max="8" step="1" /> <span id="speed-label"></span></label>
       <label><input id="pause-on-fill" type="checkbox" /> 約定したら一時停止</label>
       <span id="clock"></span>
@@ -123,7 +124,7 @@
 
     <dialog id="color-dialog">
       <form method="dialog">
-        <nav class="set-tabs" aria-label="設定"><button type="button" data-set="ind" aria-pressed="false" title="移動平均・RCI・ZigZag・MACD（今のチャートの時間足）">インジケーター</button><button type="button" data-set="color" aria-pressed="true" title="図形の色（時間足ごと）と線の太さ（図形ごと）">図形の色・線の太さ</button><button type="button" data-set="levels" aria-pressed="false" title="フィボ・エクスパンションの水準を足す・消す・変える">フィボナッチの水準</button><button type="button" data-set="tpl" aria-pressed="false" title="並べ方・時間足・インジケーター・色などに名前を付けて保存し、どのプロジェクトにも当てる（MT4 の定型チャートと同じ）">定型</button><button type="button" data-set="keys" aria-pressed="false" title="キーボードのショートカットを変える">キー</button></nav>
+        <nav class="set-tabs" aria-label="設定"><button type="button" data-set="ind" aria-pressed="false" title="移動平均・RCI・ZigZag・MACD（今のチャートの時間足）">インジケーター</button><button type="button" data-set="color" aria-pressed="true" title="図形の色（時間足ごと）と線の太さ（図形ごと）">図形の色・線の太さ</button><button type="button" data-set="levels" aria-pressed="false" title="フィボ・エクスパンションの水準を足す・消す・変える">フィボナッチの水準</button><button type="button" data-set="tpl" aria-pressed="false" title="並べ方・時間足・インジケーター・色などに名前を付けて保存し、どのプロジェクトにも当てる（MT4 の定型チャートと同じ）">定型</button><button type="button" data-set="keys" aria-pressed="false" title="キーボードのショートカットを変える">キー</button><button type="button" data-set="notify" aria-pressed="false" title="アラートを LINE にも送る">通知</button></nav>
         <div class="set-body">
         <h2>図形の色と太さ</h2>
         <p class="hint">図形は描いたチャートの時間足の色になります。色・太さを変えると、描いてある図形も変わります。</p>
@@ -142,7 +143,7 @@
 
     <dialog id="tpl-dialog">
       <form method="dialog">
-        <nav class="set-tabs" aria-label="設定"><button type="button" data-set="ind" aria-pressed="false" title="移動平均・RCI・ZigZag（今のチャートの時間足）">インジケーター</button><button type="button" data-set="color" aria-pressed="false" title="図形の色（時間足ごと）と線の太さ（図形ごと）">図形の色・線の太さ</button><button type="button" data-set="levels" aria-pressed="false" title="フィボ・エクスパンションの水準を足す・消す・変える">フィボナッチの水準</button><button type="button" data-set="tpl" aria-pressed="true" title="並べ方・時間足・インジケーター・色などに名前を付けて保存し、どのプロジェクトにも当てる（MT4 の定型チャートと同じ）">定型</button><button type="button" data-set="keys" aria-pressed="false" title="キーボードのショートカットを変える">キー</button></nav>
+        <nav class="set-tabs" aria-label="設定"><button type="button" data-set="ind" aria-pressed="false" title="移動平均・RCI・ZigZag（今のチャートの時間足）">インジケーター</button><button type="button" data-set="color" aria-pressed="false" title="図形の色（時間足ごと）と線の太さ（図形ごと）">図形の色・線の太さ</button><button type="button" data-set="levels" aria-pressed="false" title="フィボ・エクスパンションの水準を足す・消す・変える">フィボナッチの水準</button><button type="button" data-set="tpl" aria-pressed="true" title="並べ方・時間足・インジケーター・色などに名前を付けて保存し、どのプロジェクトにも当てる（MT4 の定型チャートと同じ）">定型</button><button type="button" data-set="keys" aria-pressed="false" title="キーボードのショートカットを変える">キー</button><button type="button" data-set="notify" aria-pressed="false" title="アラートを LINE にも送る">通知</button></nav>
         <div class="set-body">
         <h2>定型</h2>
         <p class="hint">チャートの並べ方・時間足・インジケーター・図形の色・フィボの水準・表示する時間足・右の余白・表示時刻をまとめて保存します（検証・図形・MT4 履歴は入りません）。「★」の定型は、新しいプロジェクトを作るときに使います。</p>
@@ -161,7 +162,7 @@
 
     <dialog id="keys-dialog">
       <form method="dialog">
-        <nav class="set-tabs" aria-label="設定"><button type="button" data-set="ind" aria-pressed="false" title="移動平均・RCI・ZigZag（今のチャートの時間足）">インジケーター</button><button type="button" data-set="color" aria-pressed="false" title="図形の色（時間足ごと）と線の太さ（図形ごと）">図形の色・線の太さ</button><button type="button" data-set="levels" aria-pressed="false" title="フィボ・エクスパンションの水準を足す・消す・変える">フィボナッチの水準</button><button type="button" data-set="tpl" aria-pressed="false" title="並べ方・時間足・インジケーター・色などに名前を付けて保存し、どのプロジェクトにも当てる（MT4 の定型チャートと同じ）">定型</button><button type="button" data-set="keys" aria-pressed="true" title="キーボードのショートカットを変える">キー</button></nav>
+        <nav class="set-tabs" aria-label="設定"><button type="button" data-set="ind" aria-pressed="false" title="移動平均・RCI・ZigZag（今のチャートの時間足）">インジケーター</button><button type="button" data-set="color" aria-pressed="false" title="図形の色（時間足ごと）と線の太さ（図形ごと）">図形の色・線の太さ</button><button type="button" data-set="levels" aria-pressed="false" title="フィボ・エクスパンションの水準を足す・消す・変える">フィボナッチの水準</button><button type="button" data-set="tpl" aria-pressed="false" title="並べ方・時間足・インジケーター・色などに名前を付けて保存し、どのプロジェクトにも当てる（MT4 の定型チャートと同じ）">定型</button><button type="button" data-set="keys" aria-pressed="true" title="キーボードのショートカットを変える">キー</button><button type="button" data-set="notify" aria-pressed="false" title="アラートを LINE にも送る">通知</button></nav>
         <div class="set-body">
         <h2>キーボードのショートカット</h2>
         <p class="hint">枠をクリックしてからキーを押します（Shift・Ctrl・Alt と組み合わせられます）。Delete で空にする、Esc でやめる。1 つの働きに 2 つまで。Esc・Enter・Delete と ⌘ の付いたキーは使えません。</p>
@@ -176,9 +177,23 @@
       </form>
     </dialog>
 
+    <dialog id="notify-dialog">
+      <form method="dialog">
+        <nav class="set-tabs" aria-label="設定"><button type="button" data-set="ind" aria-pressed="false" title="移動平均・RCI・ZigZag（今のチャートの時間足）">インジケーター</button><button type="button" data-set="color" aria-pressed="false" title="図形の色（時間足ごと）と線の太さ（図形ごと）">図形の色・線の太さ</button><button type="button" data-set="levels" aria-pressed="false" title="フィボ・エクスパンションの水準を足す・消す・変える">フィボナッチの水準</button><button type="button" data-set="tpl" aria-pressed="false" title="並べ方・時間足・インジケーター・色などに名前を付けて保存し、どのプロジェクトにも当てる（MT4 の定型チャートと同じ）">定型</button><button type="button" data-set="keys" aria-pressed="false" title="キーボードのショートカットを変える">キー</button><button type="button" data-set="notify" aria-pressed="true" title="アラートを LINE にも送る">通知</button></nav>
+        <div class="set-body">
+        <h2>通知</h2>
+        <p class="hint">アラート（価格・RCI）が鳴ると、音・FP の画面・Mac の通知で知らせます。LINE にも送れます。</p>
+        <p><label class="inline"><input id="line-on" type="checkbox" /> 📱 LINE にも送る</label></p>
+        <p><button type="button" id="line-test">テスト送信</button> <span id="line-status"></span></p>
+        <p class="hint">送るのはアラートの文だけです。FX Practice を閉じている間と Mac mini のスリープ中は届きません。</p>
+        </div>
+        <div class="buttons"><button value="cancel" formnovalidate>閉じる</button></div>
+      </form>
+    </dialog>
+
     <dialog id="levels-dialog">
       <form method="dialog">
-        <nav class="set-tabs" aria-label="設定"><button type="button" data-set="ind" aria-pressed="false" title="移動平均・RCI・ZigZag（今のチャートの時間足）">インジケーター</button><button type="button" data-set="color" aria-pressed="false" title="図形の色（時間足ごと）と線の太さ（図形ごと）">図形の色・線の太さ</button><button type="button" data-set="levels" aria-pressed="true" title="フィボ・エクスパンションの水準を足す・消す・変える">フィボナッチの水準</button><button type="button" data-set="tpl" aria-pressed="false" title="並べ方・時間足・インジケーター・色などに名前を付けて保存し、どのプロジェクトにも当てる（MT4 の定型チャートと同じ）">定型</button><button type="button" data-set="keys" aria-pressed="false" title="キーボードのショートカットを変える">キー</button></nav>
+        <nav class="set-tabs" aria-label="設定"><button type="button" data-set="ind" aria-pressed="false" title="移動平均・RCI・ZigZag（今のチャートの時間足）">インジケーター</button><button type="button" data-set="color" aria-pressed="false" title="図形の色（時間足ごと）と線の太さ（図形ごと）">図形の色・線の太さ</button><button type="button" data-set="levels" aria-pressed="true" title="フィボ・エクスパンションの水準を足す・消す・変える">フィボナッチの水準</button><button type="button" data-set="tpl" aria-pressed="false" title="並べ方・時間足・インジケーター・色などに名前を付けて保存し、どのプロジェクトにも当てる（MT4 の定型チャートと同じ）">定型</button><button type="button" data-set="keys" aria-pressed="false" title="キーボードのショートカットを変える">キー</button><button type="button" data-set="notify" aria-pressed="false" title="アラートを LINE にも送る">通知</button></nav>
         <div class="set-body">
         <h2>フィボナッチの水準</h2>
         <p class="hint">% で入れます（61.8 など）。描いてあるすべての図形に使います。</p>
@@ -206,7 +221,7 @@
 
     <dialog id="ind-dialog">
       <form method="dialog">
-        <nav class="set-tabs" aria-label="設定"><button type="button" data-set="ind" aria-pressed="true" title="移動平均・RCI・ZigZag（今のチャートの時間足）">インジケーター</button><button type="button" data-set="color" aria-pressed="false" title="図形の色（時間足ごと）と線の太さ（図形ごと）">図形の色・線の太さ</button><button type="button" data-set="levels" aria-pressed="false" title="フィボ・エクスパンションの水準を足す・消す・変える">フィボナッチの水準</button><button type="button" data-set="tpl" aria-pressed="false" title="並べ方・時間足・インジケーター・色などに名前を付けて保存し、どのプロジェクトにも当てる（MT4 の定型チャートと同じ）">定型</button><button type="button" data-set="keys" aria-pressed="false" title="キーボードのショートカットを変える">キー</button></nav>
+        <nav class="set-tabs" aria-label="設定"><button type="button" data-set="ind" aria-pressed="true" title="移動平均・RCI・ZigZag（今のチャートの時間足）">インジケーター</button><button type="button" data-set="color" aria-pressed="false" title="図形の色（時間足ごと）と線の太さ（図形ごと）">図形の色・線の太さ</button><button type="button" data-set="levels" aria-pressed="false" title="フィボ・エクスパンションの水準を足す・消す・変える">フィボナッチの水準</button><button type="button" data-set="tpl" aria-pressed="false" title="並べ方・時間足・インジケーター・色などに名前を付けて保存し、どのプロジェクトにも当てる（MT4 の定型チャートと同じ）">定型</button><button type="button" data-set="keys" aria-pressed="false" title="キーボードのショートカットを変える">キー</button><button type="button" data-set="notify" aria-pressed="false" title="アラートを LINE にも送る">通知</button></nav>
         <div class="set-body">
         <h2 id="ind-title">インジケーター</h2>
         <h3>移動平均（メインチャート）</h3>

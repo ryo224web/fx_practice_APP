@@ -27,6 +27,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { Plugin } from 'vite';
+import { line } from './line.ts';
 
 export const DEFAULT_PROJECT_DIR = '/Users/ryo/Library/CloudStorage/Dropbox/Claude/fx_practice';
 
@@ -640,6 +641,10 @@ export function projectStore(dir = process.env.FXP_PROJECT_DIR || DEFAULT_PROJEC
     for (const [k, at] of notified) if (now - at > 60_000) notified.delete(k);
     if (b.key && notified.has(b.key)) return send(res, 200, { ok: true, skipped: true });
     if (b.key) notified.set(b.key, now);
+    const title = String(b.title ?? 'FX Practice').slice(0, 200);
+    const text = String(b.body ?? '').slice(0, 500);
+    // LINE にも送る（入れていれば）
+    if (req.headers['content-type']?.startsWith('application/json')) void line.alert(title, text).catch(() => {});
     // 文字は引数で渡す（AppleScript の文の中に埋め込まない）
     execFile('osascript', [
       '-e',
@@ -648,8 +653,8 @@ export function projectStore(dir = process.env.FXP_PROJECT_DIR || DEFAULT_PROJEC
       'display notification (item 2 of argv) with title (item 1 of argv) sound name "Glass"',
       '-e',
       'end run',
-      String(b.title ?? 'FX Practice').slice(0, 200),
-      String(b.body ?? '').slice(0, 500),
+      title,
+      text,
     ]);
     return send(res, 200, { ok: true });
   }

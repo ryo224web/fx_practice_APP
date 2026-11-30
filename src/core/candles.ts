@@ -1,4 +1,4 @@
-import { type ServerTimeRule, utcToServer } from './time';
+import { type ServerTimeRule, utcToServer } from './time.ts';
 
 /** ローソク足 1 本。t は足の始まりの時刻（UTC ミリ秒） */
 export interface Bar {

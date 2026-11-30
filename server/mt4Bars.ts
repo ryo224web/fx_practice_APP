@@ -23,7 +23,9 @@ import path from 'node:path';
 import type { Plugin } from 'vite';
 import { DEFAULT_SERVER_RULE, serverOffsetMinutes, serverToUtc } from '../src/core/time.ts';
 import { normalizeSymbol } from '../src/mt4/history.ts';
+import { line, notifyAll } from './line.ts';
 import { AlertBook, alertsFile } from './priceAlerts.ts';
+import { RciSource } from './rciAlerts.ts';
 import { DEFAULT_PROJECT_DIR } from './projectStore.ts';
 
 /** MT4 のデータフォルダは Dropbox の MT4 にある（MSI・T580 で共有）。EA はその MQL4\\Files\\fxp_bars に書く */
@@ -570,15 +572,28 @@ export function mt4Bars(dir = process.env.FXP_BARS_DIR ?? DEFAULT_BARS_DIR, data
         receiver?.close();
       });
       // 価格のアラート（全部のプロジェクト・全部の銘柄。FP の画面がどこを開いていても、ライブでなくても見張る。2026-11-27）
-      const alerts = new AlertBook(alertsFile(process.env.FXP_PROJECT_DIR || DEFAULT_PROJECT_DIR));
+      const alerts = new AlertBook(alertsFile(process.env.FXP_PROJECT_DIR || DEFAULT_PROJECT_DIR), notifyAll);
+      const rci = new RciSource(dataDir, SYMBOL_DIGITS);
       sync.listeners.add((sym) => {
         const tick = sync.ticks.get(sym);
         if (!tick || Date.now() - tick.at > 10_000) return;
         void alerts.check(sym, { bid: tick.bid, bar: tick.bar }, SYMBOL_DIGITS[sym] ?? 5).catch(() => {});
+        // RCI のアラート。取り込み（manifest を書く）と重なって読めなければ、次の価格で見直す
+        void alerts
+          .checkRci(sym, { bid: tick.bid, bar: tick.bar }, sync.status.latest[sym] ?? null, (tf, period) => rci.value(sym, tf, period, tick.bid, tick.bar!.t))
+          .catch(() => {});
+      });
+      // LINE（設定の「通知」）と、RCI の 0 付近のアラートなど FP の画面から頼まれた通知
+      server.middlewares.use('/api/line', (req, res) => {
+        line.handle(req, res).catch(() => {
+          res.statusCode = 500;
+          res.end();
+        });
       });
       server.middlewares.use('/api/alerts', (req, res) => {
-        const sub = new URL(req.url ?? '', 'http://x').pathname;
-        alerts.handle(req, res, sub === '/' ? '' : sub).catch((e) => {
+        const u = new URL(req.url ?? '', 'http://x');
+        const sub = u.pathname;
+        alerts.handle(req, res, sub === '/' ? '' : sub, u.searchParams.get('kind') === 'rci' ? 'rci' : 'price').catch((e) => {
           // 読めないときは 503（FP は一覧を受け取れないので、アラートを送り直さない）
           res.statusCode = 503;
           res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));

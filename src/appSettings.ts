@@ -9,6 +9,8 @@ import type { RciZoneConfig } from './chart/rciZone';
 export interface AppSettings {
   /** キーボードのショートカット（働き → キー。無ければ初期値。src/ui/keys.ts） */
   keymap?: Record<string, string[]>;
+  /** アラートを LINE にも送る（server/line.ts） */
+  lineAlert?: boolean;
   /** スクショ（📷）で撮る時間足 */
   shotTfs?: string[];
   /** 簡易メモ（ツールバーの「📝 メモ」。階層つきの箇条書き） */

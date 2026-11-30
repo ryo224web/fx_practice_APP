@@ -1,4 +1,4 @@
-import type { Bar } from './candles';
+import type { Bar } from './candles.ts';
 
 // ファイル形式の説明は scripts/lib/binfmt.mjs を参照
 const FIELDS = 9;

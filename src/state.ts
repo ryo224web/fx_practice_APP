@@ -106,6 +106,8 @@ export interface AppState {
   fiboLevels?: { fibo?: number[]; fiboexp?: number[] };
   /** ツールバーに出さない時間足（ツールバーの時間足を右クリックして選ぶ） */
   hiddenTfs?: string[];
+  /** いつもライブ: このプロジェクトを開いたらライブで始め、再生・1 本進む/戻るのキーでは外さない（● ライブの右クリックで入・切） */
+  alwaysLive?: boolean;
   /** このプロジェクトのメモ（ターミナルの「メモ」タブ） */
   note?: string;
   /** 左上のワンクリック注文を隠す */

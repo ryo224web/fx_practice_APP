@@ -19,6 +19,7 @@ import {
 } from 'lightweight-charts';
 import { atr, ema, emaNext, macd, rciAt, sma, zigzag, zigzagByMa, type ZigzagPoint } from '../indicators/calc';
 import type { Bar } from '../core/candles';
+import { RciAlertOverlay, type RciAlertLine } from './rciAlerts';
 
 export interface MaConfig {
   enabled: boolean;
@@ -221,6 +222,10 @@ type MacdArrays = ReturnType<typeof macd>;
 export class IndicatorLayer {
   private config: IndicatorConfig = DEFAULT_INDICATORS;
   private lines: Line[] = [];
+  /** RCI の段ごとのアラートの線 */
+  rciOverlays: RciAlertOverlay[] = [];
+  /** このチャートに出す RCI のアラート（main.ts が決める） */
+  rciAlerts: () => RciAlertLine[] = () => [];
   private zz: { lines: { series: ISeriesApi<'Line'>; mode: ZigzagMode; shown: string }[]; cfg: ZigzagConfig } | null = null;
   private cacheKey = '';
   private maCache = new Map<string, Float64Array>();
@@ -255,6 +260,7 @@ export class IndicatorLayer {
     this.config = config;
     for (const l of this.lines) this.chart.removeSeries(l.series);
     this.lines = [];
+    this.rciOverlays = [];
     for (const l of this.zz?.lines ?? []) this.chart.removeSeries(l.series);
     this.zz = null;
     while (this.chart.panes().length > 1) this.chart.removePane(1);
@@ -298,6 +304,9 @@ export class IndicatorLayer {
           paneIndex,
         );
         if (n === 0) {
+          const ov = new RciAlertOverlay(lines.map((x) => ({ period: x.period, color: x.color })), () => this.rciAlerts());
+          series.attachPrimitive(ov);
+          this.rciOverlays.push(ov);
           if (rp.band !== false) series.attachPrimitive(new RciBand());
           // MT4 と同じく、目安の線はすべて点線
           for (const p of RCI_LEVELS) series.createPriceLine({ price: p, color: '#8d96a0', lineStyle: LineStyle.Dotted, lineWidth: 1, axisLabelVisible: false, title: '' });
