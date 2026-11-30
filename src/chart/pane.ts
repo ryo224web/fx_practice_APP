@@ -724,7 +724,7 @@ export class ChartPane {
   }
 
   /** RCI の欄の何も無い所の右クリック（その所の値と、その段に出している線） */
-  onRciContext: (e: MouseEvent, v: number, lines: { period: number; color: string }[]) => void = () => {};
+  onRciContext: (e: MouseEvent, v: number, lines: { period: number }[]) => void = () => {};
   /** RCI のアラートの線を動かした（done は離したとき）・右クリックで消した */
   onRciMove: (id: string, v: number, done: boolean) => void = () => {};
   onRciDelete: (id: string) => void = () => {};

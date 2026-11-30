@@ -13,6 +13,8 @@ export interface RciAlertLine {
   inside: boolean;
 }
 
+/** 価格のアラートと同じ白（RCI の線の色だと見えにくかった。どの線のアラートかは「RCI25」の文字で分かる） */
+const COLOR = '#ffffff';
 const WIDTH = 90;
 const GRAB = 5;
 
@@ -22,8 +24,8 @@ export class RciAlertOverlay implements ISeriesPrimitive<Time> {
   private width = 0;
 
   constructor(
-    /** この段に出している線（期間と色） */
-    readonly lines: { period: number; color: string }[],
+    /** この段に出している線の期間 */
+    readonly lines: { period: number }[],
     private readonly alerts: () => RciAlertLine[],
   ) {}
 
@@ -39,14 +41,13 @@ export class RciAlertOverlay implements ISeriesPrimitive<Time> {
   }
 
   /** この段に出す点線（inside は上下 2 本） */
-  private marks(): { a: RciAlertLine; v: number; y: number; color: string }[] {
-    const out: { a: RciAlertLine; v: number; y: number; color: string }[] = [];
+  private marks(): { a: RciAlertLine; v: number; y: number }[] {
+    const out: { a: RciAlertLine; v: number; y: number }[] = [];
     for (const a of this.alerts()) {
-      const line = this.lines.find((l) => l.period === a.period);
-      if (!line) continue;
+      if (!this.lines.some((l) => l.period === a.period)) continue;
       for (const v of a.inside ? [a.level, -a.level] : [a.level]) {
         const y = this.series?.priceToCoordinate(v);
-        if (y != null) out.push({ a, v, y, color: line.color });
+        if (y != null) out.push({ a, v, y });
       }
     }
     return out;
@@ -75,8 +76,8 @@ export class RciAlertOverlay implements ISeriesPrimitive<Time> {
               ctx.textAlign = 'right';
               ctx.textBaseline = 'middle';
               for (const m of this.marks()) {
-                ctx.strokeStyle = m.color;
-                ctx.fillStyle = m.color;
+                ctx.strokeStyle = COLOR;
+                ctx.fillStyle = COLOR;
                 ctx.lineWidth = 2;
                 ctx.setLineDash([2, 3]);
                 ctx.beginPath();
@@ -98,7 +99,7 @@ export class RciAlertOverlay implements ISeriesPrimitive<Time> {
       coordinate: () => m.y,
       text: () => (m.a.inside ? `±${m.a.level}` : String(m.a.level)),
       textColor: () => '#000',
-      backColor: () => m.color,
+      backColor: () => COLOR,
       visible: () => true,
       tickVisible: () => true,
     }));

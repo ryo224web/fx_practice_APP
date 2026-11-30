@@ -304,7 +304,7 @@ export class IndicatorLayer {
           paneIndex,
         );
         if (n === 0) {
-          const ov = new RciAlertOverlay(lines.map((x) => ({ period: x.period, color: x.color })), () => this.rciAlerts());
+          const ov = new RciAlertOverlay(lines.map((x) => ({ period: x.period })), () => this.rciAlerts());
           series.attachPrimitive(ov);
           this.rciOverlays.push(ov);
           if (rp.band !== false) series.attachPrimitive(new RciBand());
