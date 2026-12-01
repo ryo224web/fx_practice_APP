@@ -9,12 +9,14 @@ import { aggregateWithIndex, mergeBars, TIMEFRAMES, type Aggregated, type Bar, t
 import { formatMoney, formatPrice, formatTime, formatTimeWithWeekday, fromLocalInput, toLocalInput } from './core/format';
 import { sampleM1 } from './core/sample';
 import { DEFAULT_SPREAD_PIPS, symbolSpec, type SymbolSpec } from './core/symbols';
-import { DEFAULT_SERVER_RULE, serverToUtc, toDisplay, type DisplayZone } from './core/time';
+import { DEFAULT_SERVER_RULE, serverOffsetMinutes, serverToUtc, toDisplay, type DisplayZone } from './core/time';
 import { loadManifest, loadMonths, type Manifest } from './data/store';
 import { buildMt4Account } from './mt4/account';
 import { applyTemplate, deleteTemplate, loadTemplates, pickTemplate, saveTemplate, setDefaultTemplate, type ChartTemplate } from './templates';
 import { detectOffsetHours, matchTrade, parseHistoryFile, type Mt4Trade, type PriceLookup } from './mt4/history';
 import { MarketData } from './replay/market';
+import { parseMt5Account, type Mt5Account } from './trade/prop';
+import { renderPropBar } from './ui/propBar';
 import {
   createProject,
   currentMeta,
@@ -477,7 +479,7 @@ function record(action: Action) {
 function act(a: NewAction): boolean {
   exitPeek();
   if (mt4Mode()) {
-    toast('この検証の口座は MT4 の取引です（自分では注文できません。練習するときは別のプロジェクトで「新しい検証」を始めてください）');
+    toast(`この検証の口座は ${mt4Name()} の取引です（自分では注文できません。練習するときは別のプロジェクトで「新しい検証」を始めてください）`);
     return false;
   }
   const action = { ...a, t: md.bid[cursor].t } as Action;
@@ -527,7 +529,8 @@ function goTo(target: number, pause = true, fromLive = false): boolean {
       const mt4 = mt4EventsIn(md.bid[i].t);
       if (ev.length) notifyFills(ev);
       if (mt4.length) toast(mt4.join(' / '));
-      const hit = (ev.length > 0 || mt4.length > 0) && state.pauseOnFill;
+      // ライブでは知らせるだけで止まらない（止まると、ライブの印のまま途中で置いていかれた。2026-12-01）
+      const hit = !live && (ev.length > 0 || mt4.length > 0) && state.pauseOnFill;
       if (hit) stopped = true;
       return hit;
     });
@@ -885,6 +888,8 @@ async function pollTick() {
   for (const p of visiblePanes()) p.setCountdown(live ? Date.now() : null);
   if (!live) return closeLiveStream();
   openLiveStream();
+  // 移っている最中などで置いていかれていたら、追いつく
+  if (!traveling && runner && cursor < md.bid.length - 1) void followLatest();
   if (tickBusy || traveling || Date.now() - liveStreamAt < 3000) return;
   tickBusy = true;
   try {
@@ -1042,6 +1047,9 @@ function mt4Mode(): boolean {
   return state.test?.source === 'mt4';
 }
 
+/** 読み込んだ履歴の元（MT5 の口座のプロジェクトなら MT5） */
+const mt4Name = () => (state.mt4?.account ? 'MT5' : 'MT4');
+
 let mt4AccountCache: { key: string; account: Account } | null = null;
 
 /** 今の時刻（cursor の足の終わり）までの MT4 の取引でできた口座 */
@@ -1057,6 +1065,7 @@ function mt4Account(): Account {
     symbol: md.symbol,
     toUtc: mt4ToUtc,
     pipOf,
+    source: mt4Name(),
   });
   a.time = md.bid[cursor].t;
   mt4AccountCache = { key, account: a };
@@ -1199,7 +1208,7 @@ function currentAnalysis(): { a: Analysis; source: 'virtual' | 'mt4'; initial: n
 function statsInfo(source: 'virtual' | 'mt4') {
   return {
     sourceLabel:
-      (source === 'mt4' ? `MT4 の履歴（${state.mt4?.fileName ?? ''}）` : mt4Mode() ? `MT4 の取引（この検証の口座。${state.mt4?.fileName ?? ''}）` : '仮想の取引') +
+      (source === 'mt4' ? `${mt4Name()} の履歴（${state.mt4?.fileName ?? ''}）` : mt4Mode() ? `${mt4Name()} の取引（この検証の口座。${state.mt4?.fileName ?? ''}）` : '仮想の取引') +
       (source === 'mt4' || mt4Mode() ? monthLabel() : '') +
       (isAllHours(statsHours) ? '' : `・エントリー ${statsHours.from}〜${statsHours.to} 時`),
     symbolLabel: md.symbol.toUpperCase(),
@@ -1218,7 +1227,7 @@ function renderStatsTab(): string {
           <option value="">すべての月</option>${months.map((m) => `<option value="${m}" ${m === state.mt4?.month ? 'selected' : ''}>${m.replace('-', ' 年 ')} 月</option>`).join('')}
         </select>`
       : '';
-  const bar = `<div class="mt4-bar">${btn('virtual', mt4Mode() ? 'この検証の口座（MT4）' : '仮想の取引')}${btn('mt4', 'MT4 の履歴', !state.mt4)}${month}
+  const bar = `<div class="mt4-bar">${btn('virtual', mt4Mode() ? `この検証の口座（${mt4Name()}）` : '仮想の取引')}${btn('mt4', state.mt4?.account ? 'MT5 の履歴' : 'MT4 の履歴', !state.mt4)}${month}
     <span class="sep"></span>
     ${hoursPicker(a.summary.trades, total)}
     <span class="sep"></span>
@@ -1330,6 +1339,8 @@ function setReasons(win: boolean, list: LossReason[]) {
  * 仮想の取引は検証をやり直すと番号が重なるので、プロジェクトと建てた時刻も入れる
  */
 function tagKeyOf(mt4: boolean, ticket: number, openTime: number): string {
+  // MT5 の口座（Funded7 など）の注文番号は MT4 と重なることがあるので、口座番号を付けて分ける
+  if (state.mt4?.account && (mt4 || mt4Mode())) return `f:${state.mt4.account}:${ticket}`;
   return mt4 || mt4Mode() ? `m:${ticket}` : `v:${currentMeta().id}:${ticket}:${openTime}`;
 }
 
@@ -1492,7 +1503,7 @@ function exportStats(kind: 'csv' | 'html') {
   const date = new Date().toISOString().slice(0, 10);
   // 月を決めた MT4 の取引なら、毎月の振り返りのファイルと同じ名前（2026_10_stats）
   const monthly = state.mt4?.month && (source === 'mt4' || mt4Mode()) ? state.mt4.month.replace('-', '_') : '';
-  const base = (monthly ? `${monthly}_stats` : `成績_${currentMeta().name}_${source === 'mt4' ? 'MT4' : '仮想'}_${date}`).replace(/[\\/:*?"<>|]/g, '_');
+  const base = (monthly ? `${monthly}_stats` : `成績_${currentMeta().name}_${source === 'mt4' ? mt4Name() : '仮想'}_${date}`).replace(/[\\/:*?"<>|]/g, '_');
   const time = (t: number) => formatTime(t, state.zone, rule);
   if (kind === 'csv') {
     download(`${base}.csv`, tradesCsv(a.trades, time, md.digits, spec.pip, (t) => toDisplay(t, state.zone, rule)), 'text/csv');
@@ -1517,6 +1528,7 @@ function mt4Info() {
     others: mt4All().length - mt4Trades().length,
     auto: !!m.auto,
     updated: m.auto ? historyMtime : 0,
+    account: m.account ? `MT5 ${m.label ?? ''}（口座 ${m.account}）` : '',
     month: m.month ?? '',
     months: mt4Months(),
   };
@@ -1666,6 +1678,9 @@ function fillSpreadInput() {
   $<HTMLInputElement>('#nt-spread').value = String(state.test?.spreadPips?.[sym] ?? DEFAULT_SPREAD_PIPS[sym] ?? 0.5);
 }
 
+/** 新しい検証の口座に出す MT5 の口座 */
+let ntAccounts: Mt5Account[] = [];
+
 function openNewTestDialog() {
   const sel = $<HTMLSelectElement>('#nt-symbol');
   sel.innerHTML = symbolEl.innerHTML;
@@ -1678,14 +1693,35 @@ function openNewTestDialog() {
   $<HTMLInputElement>('#nt-leverage').value = String(state.test?.leverage ?? DEFAULT_LEVERAGE);
   const src = $<HTMLSelectElement>('#nt-source');
   src.value = state.test?.source === 'mt4' ? 'mt4' : 'virtual';
+  // MT5 の口座（EA が書いたもの）を足す
+  ntAccounts = [];
+  src.querySelectorAll('option[value^="mt5:"]').forEach((o) => o.remove());
+  void mt5AccountList().then((list) => {
+    ntAccounts = list;
+    for (const a of list) src.add(new Option(`MT5 の取引（${mt5Label(a)}・口座 ${a.login}）`, `mt5:${a.login}`));
+    if (!list.length) return;
+    const cur = `mt5:${state.mt4?.account}`;
+    if (src.value === 'mt4' && state.mt4?.account && list.some((a) => a.login === state.mt4!.account)) src.value = cur;
+    hint();
+  });
   const hint = () =>
     ($('#nt-source-hint').textContent =
-      src.value !== 'mt4'
+      src.value === 'virtual'
         ? ''
-        : '記録の時刻にポジションが建ち、記録の価格・損益で決済されます。残高・口座履歴・成績は MT4 の取引だけになります。自分では注文できません' +
-          (state.mt4 ? '' : '。MT4 履歴は、始めたあとに「MT4 履歴」タブで読み込んでも大丈夫です（開始日時より後に決済した取引が入ります）'));
+        : '記録の時刻にポジションが建ち、記録の価格・損益で決済されます。残高・口座履歴・成績は' + (src.value === 'mt4' ? ' MT4' : 'この MT5 の口座') + 'の取引だけになります。自分では注文できません' +
+          (src.value.startsWith('mt5:') ? '。チャートの価格は TitanFX のままです。MT4（TitanFX）の取引・札とは混ざりません' : state.mt4 ? '' : '。MT4 履歴は、始めたあとに「MT4 履歴」タブで読み込んでも大丈夫です（開始日時より後に決済した取引が入ります）'));
   src.onchange = () => {
     hint();
+    const five = ntAccounts.find((a) => src.value === `mt5:${a.login}`);
+    if (five) {
+      // 初期資金は入金の額。開始日時は口座の初めごろ（まだ取引が無ければ 1 日前）
+      $<HTMLInputElement>('#nt-balance').value = String(five.deposit || five.balance);
+      $<HTMLInputElement>('#nt-leverage').value = String(five.leverage);
+      if (($<HTMLSelectElement>('#nt-symbol').value || md.symbol) === 'xauusd') $<HTMLInputElement>('#nt-spread').value = '0.9';
+      const opens = state.mt4?.account === five.login ? state.mt4.trades.map((x) => serverToUtc(x.openServer, rule)) : [];
+      $<HTMLInputElement>('#nt-start').value = toLocalInput((opens.length ? Math.min(...opens) : md.bid[md.bid.length - 1].t) - 86_400_000, state.zone, rule);
+      return;
+    }
     // MT4 の取引にしたら、開始日時をその銘柄の最初の取引の 1 日前にする
     if (src.value !== 'mt4') return;
     const sym = $<HTMLSelectElement>('#nt-symbol').value || md.symbol;
@@ -1742,11 +1778,27 @@ $('#nt-start-btn').addEventListener('click', async () => {
   if (!Number.isFinite(start)) return void ($('#nt-error').textContent = '開始日時を入力してください');
   if (!(balance > 0) || !(leverage >= 1)) return void ($('#nt-error').textContent = '初期資金とレバレッジを確認してください');
   if (!(spread >= 0)) return void ($('#nt-error').textContent = 'スプレッドを確認してください（0 以上）');
-  const source = $<HTMLSelectElement>('#nt-source').value === 'mt4' ? 'mt4' : 'virtual';
+  const srcValue = $<HTMLSelectElement>('#nt-source').value;
+  const five = ntAccounts.find((a) => srcValue === `mt5:${a.login}`);
+  const source = srcValue === 'mt4' || five ? 'mt4' : 'virtual';
+  // 口座を変えるときは、前の口座の履歴を残さない（MT5 と MT4 を混ぜない）
+  if (five ? state.mt4?.account !== five.login : state.mt4?.account) {
+    state.mt4 = five ? { fileName: 'MT5 から自動', trades: [], offsetHours: 0, matched: 0, checked: 0, bySymbol: {}, auto: true, account: five.login, label: mt5Label(five) } : null;
+    state.prop = undefined;
+    historyMtime = 0;
+    mt4Changed();
+  }
   const err = await startTest($<HTMLSelectElement>('#nt-symbol').value || md.symbol, start, balance, leverage, spread, source);
   // 新しい検証は決めた日時から始めるので、最新まで進まないようにライブも「いつもライブ」も外す
   if (err) $('#nt-error').textContent = err;
   else {
+    if (five) {
+      setMt5Account(five, balance, Date.now());
+      await pollHistory(true);
+    }
+    renderProp();
+    refresh();
+    renderTerminal(true);
     setLive(false);
     if (state.alwaysLive) {
       state.alwaysLive = undefined;
@@ -1876,8 +1928,8 @@ function mt4Events() {
   const minute = (t: number) => Math.floor(t / 60_000) * 60_000;
   const events: { t: number; label: string }[] = [];
   for (const t of mt4Trades()) {
-    events.push({ t: minute(mt4ToUtc(t.openServer)), label: `MT4 #${t.ticket} ${t.side} エントリー` });
-    if (t.closeServer !== null) events.push({ t: minute(mt4ToUtc(t.closeServer)), label: `MT4 #${t.ticket} 決済（${formatMoney(t.profit + t.swap + t.commission)}）` });
+    events.push({ t: minute(mt4ToUtc(t.openServer)), label: `${mt4Name()} #${t.ticket} ${t.side} エントリー` });
+    if (t.closeServer !== null) events.push({ t: minute(mt4ToUtc(t.closeServer)), label: `${mt4Name()} #${t.ticket} 決済（${formatMoney(t.profit + t.swap + t.commission)}）` });
   }
   events.sort((a, b) => a.t - b.t);
   mt4EventCache = { key, events };
@@ -1934,6 +1986,7 @@ function mt4View() {
   if (!state.mt4) return null;
   const rows = mt4Rows();
   return {
+    name: mt4Name(),
     open: rows
       .filter((r) => r.status === 'open')
       .map((r) => ({ ticket: r.ticket, side: r.side, lots: r.lots, openTime: r.openUtc, openPrice: r.openPrice, sl: r.sl, tp: r.tp })),
@@ -2081,6 +2134,7 @@ async function readText(file: File): Promise<string> {
 }
 
 async function loadMt4File(file: File) {
+  if (state.mt4?.account) return toast('MT5 の口座のプロジェクトには、ほかの履歴を読み込めません');
   const trades = parseHistoryFile(file.name, await readText(file));
   if (!trades.length) return toast('取引が見つかりませんでした（詳細レポートの .htm か、R_ExportHistory.mq4 の .csv を選んでください）');
   state.mt4 = { fileName: file.name, trades, offsetHours: 0, matched: 0, checked: 0, bySymbol: {}, month: state.mt4?.month };
@@ -3470,6 +3524,8 @@ async function changeSymbol(symbol: string) {
   // EasyOrder を開いたままなら、S/L・T/P を新しい銘柄の価格の近くに置き直す（前の銘柄の価格のままだと桁が違う）
   if (eo().open) eoSetDefaults();
   refresh();
+  // ライブのまま銘柄を替えたら、その銘柄の最新まで進む
+  if (live) void followLatest(true);
 }
 
 /** 操作の対象のチャート（時間足・インジケーター・拡大縮小・←→ はこのチャートに効く） */
@@ -4854,6 +4910,17 @@ async function pollBars() {
   }
   await applyFills();
   updateStatus();
+  showFeedState();
+}
+
+/** ライブなのに、どの銘柄の足も 15 分届いていない（土日も動く BTCUSD があるので、止まっているとみなせる。日曜の休みは除く） */
+function showFeedState() {
+  const newest = Math.max(0, ...Object.values(barsStatus?.latest ?? {}));
+  const server = new Date(Date.now() + serverOffsetMinutes(rule, Date.now()) * 60_000);
+  const late = Math.round((Date.now() - newest) / 60_000);
+  const stopped = live && newest > 0 && late >= 15 && server.getUTCDay() !== 0;
+  $('#feed-banner').hidden = !stopped;
+  if (stopped) $('#feed-banner').textContent = `⚠ 価格が ${late} 分届いていません（T580・MT4 が動いているか確かめてください。動いていれば FX Practice を ⌘Q で開き直してください）`;
 }
 
 // ---------------- MT4 の取引履歴（自動で読み込む） ----------------
@@ -4863,9 +4930,9 @@ async function pollBars() {
 /** 最後に読んだ履歴ファイルの更新時刻 */
 let historyMtime = 0;
 
-async function fetchHistory(since: number): Promise<{ found: boolean; file?: string; mtime?: number; text?: string } | null> {
+async function fetchHistory(since: number, login = state.mt4?.account): Promise<{ found: boolean; file?: string; mtime?: number; text?: string } | null> {
   try {
-    const res = await fetch(`/api/mt4/history?since=${since}`, { cache: 'no-store' });
+    const res = await fetch(`/api/mt4/history?since=${since}${login ? `&account=${login}` : ''}`, { cache: 'no-store' });
     if (!res.ok || !res.headers.get('content-type')?.includes('json')) return null;
     return await res.json();
   } catch {
@@ -4880,6 +4947,20 @@ async function pollHistory(quiet = true) {
   if (!r?.found || r.mtime === undefined) return;
   historyMtime = r.mtime;
   if (r.text === undefined || state.mt4 !== m) return;
+  if (m.account) {
+    // ほかの口座の履歴は決して取り込まない（番号はファイルの中にもある）
+    const a = parseMt5Account(r.text);
+    if (!a || a.login !== m.account) {
+      propError = a ? `届いた履歴の口座（${a.login}）が、このプロジェクトの口座（${m.account}）と違うので取り込みません` : '';
+      // 書きかけのファイルなら、次にもう一度読む
+      if (!a) historyMtime = 0;
+      renderProp();
+      return;
+    }
+    propError = '';
+    propAccount = a;
+    renderProp();
+  }
   const trades = parseHistoryFile('fx_practice_history.csv', r.text);
   if (!trades.length || JSON.stringify(trades) === JSON.stringify(m.trades)) return;
   const closedBefore = m.trades.filter((t) => t.closeServer !== null).length;
@@ -4890,11 +4971,13 @@ async function pollHistory(quiet = true) {
   renderTerminal(true);
   save(true);
   const added = trades.filter((t) => t.closeServer !== null).length - closedBefore;
-  if (!quiet) toast(`MT4 の履歴を更新しました（${trades.length} 件${added > 0 ? `。決済 +${added} 件` : ''}）`);
+  if (!quiet) toast(`${m.account ? 'MT5' : 'MT4'} の履歴を更新しました（${trades.length} 件${added > 0 ? `。決済 +${added} 件` : ''}）`);
 }
 
 /** 「MT4 から自動で読み込む」 */
 async function startMt4Auto() {
+  // MT5 の口座のプロジェクトを、MT4（TitanFX）の履歴に差し替えない
+  if (state.mt4?.account) return;
   const r = await fetchHistory(0);
   if (!r?.found || !r.text) {
     toast(`まだ履歴のファイルがありません。T580 の MT4 で R_ExportBarsHistory を動かすと、すぐに届きます（${r?.file ?? 'fx_practice_history.csv'}）`);
@@ -4909,8 +4992,98 @@ async function startMt4Auto() {
   renderTerminal(true);
 }
 
+// ---------------- MT5 の口座（Funded7 などのプロップ） ----------------
+// T580 の MT5 の EA（R_ExportHistoryMT5）が口座ごとのファイルに書く。プロジェクトは自分の口座のファイルだけを読む
+// （MT4 = TitanFX の履歴・札とは混ざらない）。チャートの価格は TitanFX のまま。
+
+/** 最後に届いた口座（残高・有効証拠金） */
+let propAccount: Mt5Account | null = null;
+let propError = '';
+let propHtml = '';
+
+async function mt5AccountList(): Promise<Mt5Account[]> {
+  try {
+    const res = await fetch('/api/mt5/accounts', { cache: 'no-store' });
+    return res.ok && res.headers.get('content-type')?.includes('json') ? await res.json() : [];
+  } catch {
+    return [];
+  }
+}
+
+const mt5Label = (a: Mt5Account) => (/funded7|fundedseven/i.test(`${a.company} ${a.server}`) ? 'Funded7' : a.company.split(' ')[0] || 'MT5');
+
+/** このプロジェクトの口座を MT5 にする（新しい検証から） */
+function setMt5Account(a: Mt5Account, initial: number, since: number) {
+  const same = state.mt4?.account === a.login;
+  state.mt4 = { fileName: 'MT5 から自動', trades: same ? state.mt4!.trades : [], offsetHours: 0, matched: 0, checked: 0, bySymbol: {}, auto: true, account: a.login, label: same ? state.mt4!.label : mt5Label(a) };
+  if (!same || !state.prop) state.prop = { initial, daily: 5, total: 10, target: 8, idleDays: 30, since };
+  propAccount = a;
+  propError = '';
+  historyMtime = 0;
+  mt4Changed();
+}
+
+function renderProp() {
+  const bar = $('#prop-bar');
+  const m = state.mt4;
+  const on = !!m?.account && !!state.prop;
+  bar.hidden = !on;
+  document.querySelector('#terminal-tabs [data-tab="mt4"]')!.textContent = m?.account ? 'MT5 履歴' : 'MT4 履歴';
+  if (!on) return;
+  const now = Date.now();
+  const times = m.trades.flatMap((t) => [t.openServer, ...(t.closeServer === null ? [] : [t.closeServer])]).map((t) => serverToUtc(t, rule));
+  const server = now + serverOffsetMinutes(rule, now) * 60_000;
+  const off = propAccount ? Math.round((propAccount.serverTime - propAccount.gmt) / 60_000) : null;
+  const want = propAccount ? serverOffsetMinutes(rule, propAccount.gmt) : null;
+  const error = propError || (off !== null && want !== null && Math.abs(off - want) > 5 ? `MT5 のサーバー時刻（GMT+${off / 60}）が FP の決まり（GMT+${want / 60}）と違います。取引の時刻がずれます` : '');
+  const html = renderPropBar({
+    label: m.label ?? 'MT5',
+    login: m.account!,
+    rules: state.prop!,
+    account: propAccount,
+    lastTrade: times.length ? Math.max(...times) : null,
+    now,
+    serverDay: server - (server % 86_400_000),
+    error,
+  });
+  if (html === propHtml) return;
+  propHtml = html;
+  bar.innerHTML = html;
+}
+
+$('#prop-bar').addEventListener('click', (e) => {
+  const r = state.prop;
+  if (!r || !(e.target as HTMLElement).closest('#prop-set')) return;
+  const set = (id: string, v: string | number) => ($<HTMLInputElement>(`#pd-${id}`).value = String(v));
+  set('label', state.mt4?.label ?? '');
+  set('initial', r.initial);
+  set('daily', r.daily);
+  set('total', r.total);
+  set('target', r.target);
+  set('idle', r.idleDays);
+  // 日付の欄は日本時間
+  set('since', new Date(r.since + 9 * 3_600_000).toISOString().slice(0, 10));
+  $('#pd-error').textContent = '';
+  $<HTMLDialogElement>('#prop-dialog').showModal();
+});
+
+$('#pd-ok').addEventListener('click', () => {
+  const get = (id: string) => Number($<HTMLInputElement>(`#pd-${id}`).value || NaN);
+  const since = Date.parse(`${$<HTMLInputElement>('#pd-since').value}T00:00:00+09:00`);
+  const r = { initial: get('initial'), daily: get('daily'), total: get('total'), target: get('target'), idleDays: get('idle'), since };
+  if (!Object.values(r).every(Number.isFinite) || r.initial <= 0 || r.daily <= 0 || r.total <= 0 || r.target < 0 || r.idleDays < 1)
+    return void ($('#pd-error').textContent = '数字と日付を確かめてください');
+  state.prop = r;
+  if (state.mt4) state.mt4.label = $<HTMLInputElement>('#pd-label').value.trim() || 'MT5';
+  $<HTMLDialogElement>('#prop-dialog').close();
+  renderProp();
+  renderTerminal(true);
+  save(true);
+});
+
 start()
   .then(() => {
+    renderProp();
     void pollBars();
     void pollHistory(true);
     // 新しい足は 1 分ごと（ライブの間は 15 秒ごと。開発サーバーが取り込む間隔と同じ）に見に行く
@@ -4919,7 +5092,8 @@ start()
       tick++;
       if (live || tick % 4 === 0) void pollBars();
       // MT4 の取引履歴も、ライブの間は 15 秒ごと（S/L・T/P を動かしたのが早く届くように）
-      if (live || tick % 4 === 0) void pollHistory(false);
+      if (live || state.mt4?.account || tick % 4 === 0) void pollHistory(false);
+      renderProp();
     }, 15_000);
     setInterval(() => void pollTick(), 1000);
   })

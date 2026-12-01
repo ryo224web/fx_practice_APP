@@ -5,6 +5,7 @@
 // git では UTF-8 のまま持ち、コピー先には UTF-16（BOM 付き）・改行 CRLF で書く。
 // MetaEditor は BOM の無い UTF-8 の日本語を読み違えることがあるが、UTF-16 なら正しく読む（MetaEditor 自身もこの形で保存する）。
 // スクリプト（OnStart がある）は MQL4/Scripts、それ以外（EA）は MQL4/Experts へ。
+// scripts/mt5/ の R_*.mq5 は、MT5 のデータフォルダの MQL5/Experts/R（環境変数 FXP_MT5_MQL で変えられる）へ。
 // コピー先は環境変数 FXP_MT4_DIR で変えられる。コピーしたら MetaEditor でコンパイルし直すこと（Windows 機で）。
 
 import { readFile, readdir, writeFile } from 'node:fs/promises';
@@ -27,6 +28,12 @@ async function main() {
     const dest = path.join(DEST, kind, f);
     await writeFile(dest, toMetaEditor(text));
     console.log(`${f} → ${dest}`);
+  }
+  const src5 = path.resolve('scripts/mt5');
+  const dest5 = process.env.FXP_MT5_MQL ?? '/Users/ryo/Library/CloudStorage/Dropbox/MT5/MQL5/Experts/R';
+  for (const f of (await readdir(src5)).filter((f) => /^R_.*\.mq5$/.test(f))) {
+    await writeFile(path.join(dest5, f), toMetaEditor(await readFile(path.join(src5, f), 'utf8')));
+    console.log(`${f} → ${path.join(dest5, f)}`);
   }
   console.log('Windows 機の MetaEditor でコンパイルし直してください（EA はチャートに付け直す）');
 }

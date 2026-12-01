@@ -48,4 +48,42 @@ describe('AlertBook', () => {
     ]);
     expect((await book.list()).map((a) => a.id).sort()).toEqual(['b', 'c']);
   });
+
+  it('価格が途切れていた間に触った線は、足が後から届いたときに鳴らす', async () => {
+    const M = 60_000;
+    const t0 = Math.ceil(Date.now() / M) * M; // 置いた後の足
+    const notes: string[] = [];
+    const book = new AlertBook(path.join(mkdtempSync(path.join(os.tmpdir(), 'fxp-alerts-')), 'alerts.json'), (_t, b) => notes.push(b));
+    await book.replace('btcusd', [{ id: 'a', sym: 'btcusd', p: 100, t: 0 }]);
+    await book.check('btcusd', { bid: 105, bar: bar(t0, 106, 104) }, 2, 'BTCUSD', t0);
+    // 5 分途切れ、最初に届くのは直近の足だけ
+    await book.check('btcusd', { bid: 106, bar: bar(t0 + 6 * M, 107, 105), done: [bar(t0 + 5 * M, 107, 105)] }, 2, 'BTCUSD', t0 + 6 * M);
+    expect(notes).toEqual([]);
+    // あとから途切れていた間の足が届く
+    await book.check('btcusd', { bid: 106, bar: bar(t0 + 7 * M, 107, 105), done: [bar(t0 + 2 * M, 104, 99)] }, 2, 'BTCUSD', t0 + 7 * M);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('途切れていた');
+  });
+
+  it('置く・動かす前の足では鳴らさない', async () => {
+    const M = 60_000;
+    const t0 = Math.floor(Date.now() / M) * M - 10 * M;
+    const notes: string[] = [];
+    const book = new AlertBook(path.join(mkdtempSync(path.join(os.tmpdir(), 'fxp-alerts-')), 'alerts.json'), (_t, b) => notes.push(b));
+    await book.replace('btcusd', [{ id: 'a', sym: 'btcusd', p: 100, t: 0 }]);
+    await book.check('btcusd', { bid: 105, bar: bar(t0, 106, 104) }, 2, 'BTCUSD', t0);
+    await book.check('btcusd', { bid: 106, bar: bar(t0 + 6 * M, 107, 105), done: [bar(t0 + 2 * M, 104, 99)] }, 2, 'BTCUSD', t0 + 6 * M);
+    expect(notes).toEqual([]);
+  });
+
+  it('足の変わり目の、前の足の最後のひげも見る', async () => {
+    const M = 60_000;
+    const t0 = Math.ceil(Date.now() / M) * M;
+    const notes: string[] = [];
+    const book = new AlertBook(path.join(mkdtempSync(path.join(os.tmpdir(), 'fxp-alerts-')), 'alerts.json'), (_t, b) => notes.push(b));
+    await book.replace('btcusd', [{ id: 'a', sym: 'btcusd', p: 100, t: 0 }]);
+    await book.check('btcusd', { bid: 105, bar: bar(t0, 106, 104) }, 2, 'BTCUSD', t0);
+    await book.check('btcusd', { bid: 104, bar: bar(t0 + M, 105, 104), done: [bar(t0, 106, 99)] }, 2, 'BTCUSD', t0 + M);
+    expect(notes).toHaveLength(1);
+  });
 });

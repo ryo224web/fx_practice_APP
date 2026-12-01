@@ -203,6 +203,7 @@ td.sell {
   min-width: 28px;
 }
 
+#feed-banner,
 #peek-banner,
 #live-banner {
   display: flex;
@@ -216,6 +217,7 @@ td.sell {
   white-space: nowrap;
 }
 
+#feed-banner[hidden],
 #peek-banner[hidden],
 #live-banner[hidden] {
   display: none;
@@ -1755,4 +1757,47 @@ th.sortable:hover {
 
 .conflict-bar button {
   flex: none;
+}
+
+/* プロップの口座（MT5）の帯 */
+#prop-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  overflow-x: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#prop-bar[hidden] {
+  display: none;
+}
+#prop-bar .prop-badge {
+  padding: 0 8px;
+  border-radius: 4px;
+  background: #6d28d9;
+  color: #fff;
+}
+#prop-bar .prop-item,
+#prop-bar .prop-sub {
+  color: var(--muted);
+}
+#prop-bar .prop-item b {
+  color: var(--fg);
+}
+#prop-bar .warn,
+#prop-bar .warn b {
+  color: #d29922;
+}
+#prop-bar .bad,
+#prop-bar .bad b {
+  color: var(--neg);
+}
+#prop-bar .good b {
+  color: var(--pos);
+}
+#prop-bar #prop-set {
+  margin-left: auto;
 }

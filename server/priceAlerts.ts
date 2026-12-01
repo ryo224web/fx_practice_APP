@@ -26,6 +26,8 @@ export interface PriceAlert {
   /** 置いた時間足と日時 */
   tf?: string;
   created?: number;
+  /** 今の価格に置いた（動かした）日時。サーバーが付ける。途切れていた間の足は、これより後のものだけで鳴らす */
+  since?: number;
   /** RCI のアラート（2026-11-30）。このとき p は RCI の値（inside なら ± の幅）、tf は RCI の時間足 */
   rci?: { period: number; inside?: boolean };
 }
@@ -44,6 +46,8 @@ export interface AlertTick {
   bid: number;
   /** できかけの 1 分足 */
   bar: { t: number; h: number; l: number } | null;
+  /** 一緒に届いた、終わった 1 分足（途切れていた間の足も後から届く） */
+  done?: readonly { t: number; h: number; l: number }[];
 }
 
 export type AlertEvent = { type: 'list'; alerts: PriceAlert[] } | { type: 'fired'; alert: PriceAlert; price: number; title: string; body: string };
@@ -101,6 +105,10 @@ export class AlertBook {
   /** 銘柄 → 前に価格が届いた時刻と、RCI を見始める時刻 */
   private rciSeen = new Map<string, { at: number; from: number; bar: number; barAt: number }>();
   private rciBusy = new Set<string>();
+  /** 銘柄 → 価格が途切れた範囲（UTC）。その間の足が後から届いたら、線に触っていないかを見る */
+  private gaps = new Map<string, { from: number; to: number; until: number }>();
+  /** 一覧を読んだ時刻（置いた日時の分からない古いアラートは、これより後の足だけで見る） */
+  private loadedAt = Date.now();
   readonly subs = new Set<(e: AlertEvent) => void>();
 
   constructor(
@@ -161,31 +169,51 @@ export class AlertBook {
   /** その銘柄の価格（kind が rci なら RCI）のアラートを丸ごと置き換える */
   async replace(sym: string, list: PriceAlert[], kind: 'price' | 'rci' = 'price') {
     await this.ready();
+    const now = Date.now();
+    const old = new Map(this.alerts.map((a) => [a.id, a]));
+    const since = (a: PriceAlert) => {
+      const o = old.get(a.id);
+      return o && o.p === a.p ? (o.since ?? this.loadedAt) : now;
+    };
     const mine = list
       .filter((a) => a && typeof a.id === 'string' && Number.isFinite(a.p) && !this.fired.has(a.id))
       .filter((a) => (kind === 'rci' ? !!a.rci && Number.isInteger(a.rci.period) && a.rci.period >= 2 && !!a.tf : !a.rci))
-      .map((a) => ({ id: a.id, sym, p: a.p, t: Number.isFinite(a.t) ? a.t : Date.now(), ...(a.tf ? { tf: a.tf } : {}), ...(a.created ? { created: a.created } : {}), ...(a.rci ? { rci: { period: a.rci.period, ...(a.rci.inside ? { inside: true } : {}) } } : {}) }));
+      .map((a) => ({ id: a.id, sym, p: a.p, t: Number.isFinite(a.t) ? a.t : Date.now(), ...(a.tf ? { tf: a.tf } : {}), ...(a.created ? { created: a.created } : {}), ...(a.rci ? {} : { since: since(a) }), ...(a.rci ? { rci: { period: a.rci.period, ...(a.rci.inside ? { inside: true } : {}) } } : {}) }));
     this.alerts = [...this.alerts.filter((a) => a.sym !== sym || !!a.rci !== (kind === 'rci')), ...mine];
     await this.save();
     this.emit({ type: 'list', alerts: this.alerts });
   }
 
   /** 価格が届いたとき。通った幅にアラートがあれば鳴らして外す */
-  async check(sym: string, tick: AlertTick, digits = 5, label = sym.toUpperCase()) {
+  async check(sym: string, tick: AlertTick, digits = 5, label = sym.toUpperCase(), now = Date.now()) {
     await this.loaded;
     if (this.loadError) return;
     if (!(tick.bid > 0)) return;
-    const range = passedRange(this.last.get(sym) ?? null, tick);
+    const prev = this.last.get(sym) ?? null;
+    const range = passedRange(prev, tick);
     this.last.set(sym, { bid: tick.bid, bar: tick.bar ? { t: tick.bar.t, h: tick.bar.h, l: tick.bar.l } : null });
-    if (!range) return;
-    const hit = this.alerts.filter((a) => a.sym === sym && !a.rci && a.p >= range.lo && a.p <= range.hi);
+    // 1 本より長く途切れた（T580・MT4 を止めていたなど）。間の足は 10 分ほどの間に後から届くので、覚えておいて見る
+    if (prev?.bar && tick.bar && tick.bar.t - prev.bar.t > 60_000) {
+      const g = this.gaps.get(sym);
+      this.gaps.set(sym, { from: g && g.until > now ? Math.min(g.from, prev.bar.t) : prev.bar.t, to: tick.bar.t, until: now + 15 * 60_000 });
+    }
+    const gap = this.gaps.get(sym);
+    if (gap && gap.until <= now) this.gaps.delete(sym);
+    // 足の変わり目の、前の足の終わりの動きも見る
+    const from = gap && gap.until > now ? gap.from : (prev?.bar?.t ?? Infinity);
+    const to = gap && gap.until > now ? gap.to : (tick.bar?.t ?? -Infinity);
+    const bars = (tick.done ?? []).filter((b) => b.t >= from && b.t < to);
+    const inRange = (a: PriceAlert) => !!range && a.p >= range.lo && a.p <= range.hi;
+    // 置く・動かす前の動きでは鳴らさない（足の始まりより前に置いてあったものだけ）
+    const inBars = (a: PriceAlert) => bars.some((b) => b.t >= (a.since ?? this.loadedAt) && a.p >= b.l && a.p <= b.h);
+    const hit = this.alerts.filter((a) => a.sym === sym && !a.rci && (inRange(a) || inBars(a)));
     if (!hit.length) return;
     this.alerts = this.alerts.filter((a) => !hit.includes(a));
     for (const a of hit) {
       this.fired.add(a.id);
       const lv = a.p.toFixed(digits);
       const title = `${label} ${lv}`;
-      const body = `価格が ${lv} に届きました（今 ${tick.bid.toFixed(digits)}）`;
+      const body = inRange(a) ? `価格が ${lv} に届きました（今 ${tick.bid.toFixed(digits)}）` : `価格が途切れていた間などに ${lv} に届いていました（今 ${tick.bid.toFixed(digits)}）`;
       this.notify(title, body);
       this.emit({ type: 'fired', alert: a, price: tick.bid, title, body });
     }

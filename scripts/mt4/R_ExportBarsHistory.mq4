@@ -50,7 +50,7 @@
 //| set it to "All History" once (right click -> All History).        |
 //+------------------------------------------------------------------+
 #property strict
-#property version     "1.15"
+#property version     "1.16"
 #property copyright   "R（FX Practice 用の自作ツール）"
 #property description "FX Practice 用に、チャート（1 分足）を書き出す EA です。注文は一切出しません。"
 #property description "1 分足を MQL4\\Files\\fxp_bars\\銘柄\\ に書きます（時刻はサーバー時刻）。月ごとのファイル（銘柄_年.月.csv）は"
@@ -447,12 +447,36 @@ int WriteRange(string sym, datetime from, datetime to, string file, bool verbose
       FileDelete(tmp);
       return 0;
    }
+   // Never replace a month / day file with one that has fewer bars (an MT4 that was just installed, or that has not
+   // downloaded everything yet, has only a part of them). The live file always has the last minutes only.
+   if(StringFind(file, "_live.csv") < 0 && FileIsExist(dst))
+   {
+      int had = FileBars(dst);
+      if(had > written)
+      {
+         FileDelete(tmp);
+         if(verbose) Print("R_ExportBarsHistory: kept ", file, " (", had, " bars; MT4 has only ", written, ")");
+         return written;
+      }
+   }
    if(!FileMove(tmp, 0, dst, FILE_REWRITE))
    {
       Print("R_ExportBarsHistory: cannot rename ", tmp, " error ", GetLastError());
       return -1;
    }
    return written;
+}
+
+// The number of bars in a bar file (the lines that start with a time)
+int FileBars(string path)
+{
+   int f = FileOpen(path, FILE_READ | FILE_TXT | FILE_ANSI);
+   if(f == INVALID_HANDLE) return 0;
+   int n = 0;
+   while(!FileIsEnding(f))
+      if(StringLen(FileReadString(f)) >= 16) n++;
+   FileClose(f);
+   return n - 1; // without the header
 }
 
 // The first and last bar times written in a bar file (reads the first line and the end of the file only)

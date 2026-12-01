@@ -125,6 +125,8 @@ export interface Mt4Info {
   /** MT4 の EA が書き出す履歴を自動で読み込んでいるか。updated はそのファイルの更新時刻（ミリ秒。まだなら 0） */
   auto: boolean;
   updated: number;
+  /** MT5 の口座の名前と番号（MT5 の口座のプロジェクトだけ。手で読み込む・差し替えるボタンは出さない） */
+  account: string;
   /** 使う月（"2026-10"。空なら全部）と、履歴に含まれる月 */
   month: string;
   months: string[];
@@ -142,7 +144,9 @@ export function renderMt4(rows: Mt4Row[], info: Mt4Info | null, digits: number, 
         <option value="">すべての月</option>${info.months.map((m) => `<option value="${m}" ${m === info.month ? 'selected' : ''}>${m.replace('-', ' 年 ')} 月</option>`).join('')}
       </select>`
     : '';
-  const bar = `<div class="mt4-bar">${auto}<button type="button" data-action="mt4-load">ファイルから読み込む…</button>${month}${info ? '<button type="button" data-action="mt4-clear">消す</button>' : ''}`;
+  const bar = info?.account
+    ? `<div class="mt4-bar"><b>${esc(info.account)}</b>${month}`
+    : `<div class="mt4-bar">${auto}<button type="button" data-action="mt4-load">ファイルから読み込む…</button>${month}${info ? '<button type="button" data-action="mt4-clear">消す</button>' : ''}`;
   if (!info) {
     return `${bar}<span class="hint">「MT4 から自動で読み込む」にすると、MT4 の取引が自動で届きます。手で読み込むときは、MT4 の「口座履歴」の詳細レポート（.htm）か、R_ExportHistory.mq4 で書き出した .csv を選びます。読み込んだら、ローソク足を進めると記録どおりにエントリー・決済が表示されます。</span></div>`;
   }
@@ -153,7 +157,7 @@ export function renderMt4(rows: Mt4Row[], info: Mt4Info | null, digits: number, 
     : info.detected
     ? `時刻のずれ（自動判定）: <b>${off} 時間</b>　価格が足に収まった: <b>${info.matched}/${info.checked}</b>`
     : `時刻のずれ: <b>${off} 時間</b>（この銘柄では判定できていません。価格データが無いか、取引が少ないので、ほかの銘柄で判定した値か 0 を使います）`;
-  const updated = info.auto && info.updated ? `（最後に MT4 が書き出したのは ${time(info.updated)}）` : '';
+  const updated = info.auto && info.updated ? `（最後に ${info.account ? 'MT5' : 'MT4'} が書き出したのは ${time(info.updated)}）` : '';
   const head = `${bar}<span class="hint">${esc(info.fileName)}${updated}　${judged}${info.others ? `　（他の銘柄 ${info.others} 件は表示していません）` : ''}　行をダブルクリック: 済んだ取引はチャートでその場所を表示（時刻はそのまま）、まだの取引はエントリーの直前まで進む</span></div>`;
   // 並べ方: 注文時間（同じなら注文番号）の順。初期は新しい取引が上
   const sorted = rows.slice().sort((a, b) => (a.openUtc - b.openUtc || a.ticket - b.ticket) * (oldestFirst ? 1 : -1));

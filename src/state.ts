@@ -9,6 +9,7 @@ import type { DisplayZone } from './core/time';
 import type { Drawing } from './chart/drawings';
 import type { IndicatorConfig } from './chart/indicators';
 import type { Mt4Trade } from './mt4/history';
+import type { PropRules } from './trade/prop';
 import type { Action, Baseline } from './trade/account';
 import type { Ledger } from './trade/ledger';
 
@@ -61,6 +62,13 @@ export interface Mt4State {
   bySymbol?: Record<string, { hours: number; matched: number; checked: number }>;
   /** MT4 の EA（R_ExportBarsHistory）が書き出す履歴を自動で読み込む（届くたびに丸ごと差し替える） */
   auto?: boolean;
+  /**
+   * MT5 の口座番号（Funded7 など。T580 の MT5 の EA が書く、その口座のファイルだけを読む）。無ければ MT4（TitanFX）。
+   * 札も口座ごとに分ける
+   */
+  account?: string;
+  /** MT5 の口座の名前（画面の印。"Funded7" など） */
+  label?: string;
   /** この月（"2026-10"。サーバー時刻）に決済した取引だけを使う。無ければ全部 */
   month?: string;
 }
@@ -121,6 +129,8 @@ export interface AppState {
   activePane?: number;
   easyOrder?: EasyOrderState;
   mt4?: Mt4State | null;
+  /** プロップの口座の決まり（失格・目標・無取引の期限の帯。MT5 の口座のプロジェクトだけ） */
+  prop?: PropRules;
   /** 「MT4 履歴」タブで古い取引を上にする（無ければ新しい取引が上） */
   mt4OldestFirst?: boolean;
 }

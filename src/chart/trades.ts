@@ -62,7 +62,7 @@ export interface TradeView {
   askEstimated: boolean;
   digits: number;
   preview?: OrderPreview | null;
-  imported?: { open: ImportedOpen[]; closed: HistoryRow[] } | null;
+  imported?: { name?: string; open: ImportedOpen[]; closed: HistoryRow[] } | null;
 }
 
 /** ドラッグで変えた内容 */
@@ -196,9 +196,9 @@ export class TradeOverlay implements ISeriesPrimitive<Time> {
     }
     // MT4 の取引の保有中の線は、EasyOrder と同じ色（エントリーは緑、S/L は赤、T/P はスカイブルー）
     for (const m of view.imported?.open ?? []) {
-      want.push({ key: `me${m.ticket}`, ticket: m.ticket, role: 'entry', price: m.openPrice, color: EO_ENTRY, title: `MT4 #${m.ticket} ${m.side} ${lot(m.lots)}`, style: LineStyle.Dashed, fixed: true });
-      if (m.sl !== null) want.push({ key: `ms${m.ticket}`, ticket: m.ticket, role: 'sl', price: m.sl, color: EO_SL, title: `MT4 #${m.ticket} sl`, style: LineStyle.Dotted, fixed: true });
-      if (m.tp !== null) want.push({ key: `mt${m.ticket}`, ticket: m.ticket, role: 'tp', price: m.tp, color: EO_TP, title: `MT4 #${m.ticket} tp`, style: LineStyle.Dotted, fixed: true });
+      want.push({ key: `me${m.ticket}`, ticket: m.ticket, role: 'entry', price: m.openPrice, color: EO_ENTRY, title: `${view.imported!.name ?? 'MT4'} #${m.ticket} ${m.side} ${lot(m.lots)}`, style: LineStyle.Dashed, fixed: true });
+      if (m.sl !== null) want.push({ key: `ms${m.ticket}`, ticket: m.ticket, role: 'sl', price: m.sl, color: EO_SL, title: `${view.imported!.name ?? 'MT4'} #${m.ticket} sl`, style: LineStyle.Dotted, fixed: true });
+      if (m.tp !== null) want.push({ key: `mt${m.ticket}`, ticket: m.ticket, role: 'tp', price: m.tp, color: EO_TP, title: `${view.imported!.name ?? 'MT4'} #${m.ticket} tp`, style: LineStyle.Dotted, fixed: true });
     }
     // ドラッグ中の線は、離すまで動かした位置に置いておく
     if (this.drag) {

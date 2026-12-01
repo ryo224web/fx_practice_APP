@@ -58,9 +58,12 @@
       <span id="status"></span>
     </header>
 
+    <div id="prop-bar" hidden></div>
+
     <main id="chart-area">
       <div id="charts" class="layout-1"></div>
       <div id="chart-banners">
+        <div id="feed-banner" hidden></div>
         <div id="live-banner" hidden><span>ライブ停止中</span><button type="button" id="live-resume">ライブに戻る</button></div>
         <div id="peek-banner" hidden><span></span><button type="button" id="peek-exit">今の時刻に戻る（Esc）</button></div>
         <div id="review-bar" hidden title="成績タブで押した注文番号の並びを、ここで順に見る（キーは初め , と .）"><span id="review-label"></span><button type="button" id="review-prev" title="前の取引（,）">◀</button><b id="review-pos"></b><button type="button" id="review-next" title="次の取引（.）">▶</button><button type="button" id="review-close" title="この並びを閉じる">✕</button></div>
@@ -309,6 +312,25 @@
         <div class="buttons">
           <button value="cancel" formnovalidate>キャンセル</button>
           <button type="button" id="nt-start-btn" class="primary">開始</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="prop-dialog">
+      <form method="dialog">
+        <h2>プロップの決まり</h2>
+        <p class="hint">この口座の帯（失格まで・目標まで など）の計算に使います。会社の決まりと同じ値にしてください。</p>
+        <label>名前 <input id="pd-label" type="text" maxlength="20" /></label>
+        <label>初期資金（円） <input id="pd-initial" type="number" min="1" step="any" /></label>
+        <label>1 日の最大損失（%） <input id="pd-daily" type="number" min="0.1" max="100" step="any" /></label>
+        <label>全体の最大損失（%・初期資金に固定） <input id="pd-total" type="number" min="0.1" max="100" step="any" /></label>
+        <label>利益目標（%。プロ口座は 0） <input id="pd-target" type="number" min="0" step="any" /></label>
+        <label>無取引で失効する日数 <input id="pd-idle" type="number" min="1" step="1" /></label>
+        <label>購入した日（日本時間） <input id="pd-since" type="date" /></label>
+        <p class="error" id="pd-error"></p>
+        <div class="buttons">
+          <button value="cancel" formnovalidate>キャンセル</button>
+          <button type="button" id="pd-ok" class="primary">OK</button>
         </div>
       </form>
     </dialog>

@@ -23,6 +23,7 @@ import path from 'node:path';
 import type { Plugin } from 'vite';
 import { DEFAULT_SERVER_RULE, serverOffsetMinutes, serverToUtc } from '../src/core/time.ts';
 import { normalizeSymbol } from '../src/mt4/history.ts';
+import { mt5Accounts, mt5File } from './mt5History.ts';
 import { line, notifyAll } from './line.ts';
 import { AlertBook, alertsFile } from './priceAlerts.ts';
 import { RciSource } from './rciAlerts.ts';
@@ -562,22 +563,29 @@ export function mt4Bars(dir = process.env.FXP_BARS_DIR ?? DEFAULT_BARS_DIR, data
     configureServer(server) {
       // テスト（vitest）も vite の設定を読むが、そこでは見張らない
       if (process.env.VITEST) return;
+      // server/ のファイルを変えると Vite は同じプロセスの中で起動し直す。続けて 2 回起動し直すと、間のサーバーは一度も待ち受けず
+      // 'close' も来ないので、古い受け口（80 番）が残って価格を横取りし、ライブが止まった（2026-12-01）。前の分はここで必ず止める
+      const g = globalThis as { __fxpBarsStop?: () => void };
+      g.__fxpBarsStop?.();
       const sync = new BarsSync(dir, dataDir);
       void sync.loadLatest().then(() => sync.sync());
       const timer = setInterval(() => void sync.sync(), 15_000);
       timer.unref();
       const receiver = startTickReceiver(sync);
-      server.httpServer?.on('close', () => {
+      const stop = () => {
         clearInterval(timer);
-        receiver?.close();
-      });
+        receiver?.stop();
+        sync.listeners.clear();
+      };
+      g.__fxpBarsStop = stop;
+      server.httpServer?.on('close', stop);
       // 価格のアラート（全部のプロジェクト・全部の銘柄。FP の画面がどこを開いていても、ライブでなくても見張る。2026-11-27）
       const alerts = new AlertBook(alertsFile(process.env.FXP_PROJECT_DIR || DEFAULT_PROJECT_DIR), notifyAll);
       const rci = new RciSource(dataDir, SYMBOL_DIGITS);
       sync.listeners.add((sym) => {
         const tick = sync.ticks.get(sym);
         if (!tick || Date.now() - tick.at > 10_000) return;
-        void alerts.check(sym, { bid: tick.bid, bar: tick.bar }, SYMBOL_DIGITS[sym] ?? 5).catch(() => {});
+        void alerts.check(sym, { bid: tick.bid, bar: tick.bar, done: [...tick.done, ...tick.fill] }, SYMBOL_DIGITS[sym] ?? 5).catch(() => {});
         // RCI のアラート。取り込み（manifest を書く）と重なって読めなければ、次の価格で見直す
         void alerts
           .checkRci(sym, { bid: tick.bid, bar: tick.bar }, sync.status.latest[sym] ?? null, (tf, period) => rci.value(sym, tf, period, tick.bid, tick.bar!.t))
@@ -628,15 +636,25 @@ export function mt4Bars(dir = process.env.FXP_BARS_DIR ?? DEFAULT_BARS_DIR, data
         res.setHeader('Cache-Control', 'no-store');
         res.end(JSON.stringify(sync.status));
       });
+      // MT5 の口座の一覧（「新しい検証」の口座に出す）
+      server.middlewares.use('/api/mt5/accounts', async (_req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(JSON.stringify(await mt5Accounts()));
+      });
+      // ?account=<口座番号> なら MT5 のその口座、無ければ MT4（TitanFX）
       // 取引履歴: ?since=<前回の mtime> と同じなら中身は返さない（1 分ごとに見に来るため）
       server.middlewares.use('/api/mt4/history', async (req, res) => {
         res.setHeader('Content-Type', 'application/json');
         res.setHeader('Cache-Control', 'no-store');
-        const file = historyFileOf(dir);
+        const q = new URL(req.url ?? '', 'http://x').searchParams;
+        const login = q.get('account');
+        const file = login === null ? historyFileOf(dir) : mt5File(login);
+        if (!file) return res.end(JSON.stringify({ found: false }));
         const st = await stat(file).catch(() => null);
         if (!st) return res.end(JSON.stringify({ found: false, file }));
         const mtime = Math.round(st.mtimeMs);
-        const since = Number(new URL(req.url ?? '', 'http://x').searchParams.get('since'));
+        const since = Number(q.get('since'));
         if (since === mtime) return res.end(JSON.stringify({ found: true, file, mtime }));
         const text = await readFile(file, 'utf8').catch(() => null);
         res.end(JSON.stringify(text === null ? { found: false, file } : { found: true, file, mtime, text }));
@@ -649,7 +667,7 @@ export function mt4Bars(dir = process.env.FXP_BARS_DIR ?? DEFAULT_BARS_DIR, data
  * T580 の EA から 1 秒ごとに届く価格を受け取る（家のネットワークから。Dropbox は通さない）。
  * 受け付けるのは POST /fxp/tick だけ（プロジェクトなどの API は開かない）。番号は環境変数 FXP_TICK_PORT（初期値 80。0 で止める）
  */
-export function startTickReceiver(sync: BarsSync, port = Number(process.env.FXP_TICK_PORT ?? 80)): Server | null {
+export function startTickReceiver(sync: BarsSync, port = Number(process.env.FXP_TICK_PORT ?? 80)): { server: Server; stop: () => void } | null {
   if (!port) return null;
   const srv = createServer((req, res) => {
     if (req.method !== 'POST' || req.url !== '/fxp/tick') {
@@ -671,17 +689,30 @@ export function startTickReceiver(sync: BarsSync, port = Number(process.env.FXP_
       void sync.receive(text).catch((e) => (sync.status.error = e instanceof Error ? e.message : String(e)));
     });
   });
+  // 使い回しの接続を、こちらから切らない。Node の初期値（5 秒）だと、価格が 5 秒動かなかった後に EA がちょうど切れた接続へ送って失敗し、
+  // EA は 30 秒待ってから送り直すので、ライブが 30 秒止まることがあった（2026-12-01）
+  srv.keepAliveTimeout = 10 * 60_000;
   // 開発サーバーが自分で起動し直したとき（server/ のファイルを変えたときなど）は、前の受け口が閉じる前にここへ来るので、
   // 番号が使われていたら 3 秒おきに開き直す（2026-10-30 に、起動し直しのあと受け口が無くなり、ライブが止まった）
   let tries = 0;
+  let stopped = false;
   srv.on('error', (e: NodeJS.ErrnoException) => {
+    if (stopped) return;
     if (e.code === 'EADDRINUSE' && tries++ < 100) {
-      setTimeout(() => srv.listen(port, '0.0.0.0'), 3000).unref();
+      setTimeout(() => !stopped && srv.listen(port, '0.0.0.0'), 3000).unref();
       return;
     }
     console.warn(`[fxp] 価格を受け取る ${port} 番を開けませんでした: ${e.message}`);
   });
   srv.listen(port, '0.0.0.0');
   srv.unref();
-  return srv;
+  return {
+    server: srv,
+    stop: () => {
+      stopped = true;
+      srv.close();
+      // EA がつないだままの接続も切る（切らないと、古い方に届き続ける）
+      srv.closeAllConnections();
+    },
+  };
 }

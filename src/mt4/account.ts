@@ -18,6 +18,8 @@ export interface Mt4AccountOptions {
   /** サーバー時刻 → UTC（銘柄ごとの時刻のずれも含む） */
   toUtc: (server: number) => number;
   pipOf: (symbol: string) => number;
+  /** コメントの無い取引のコメントに出す名前（無ければ MT4） */
+  source?: string;
 }
 
 export function buildMt4Account(spec: SymbolSpec, settings: AccountSettings, trades: readonly Mt4Trade[], o: Mt4AccountOptions): Account {
@@ -53,10 +55,10 @@ export function buildMt4Account(spec: SymbolSpec, settings: AccountSettings, tra
         profit,
         // MT4 の履歴には決済の理由が無いので、記録の価格が S/L・T/P と同じかで見分ける
         reason: x.sl !== null && Math.abs(x.closePrice - x.sl) < pip * 0.5 ? 'sl' : x.tp !== null && Math.abs(x.closePrice - x.tp) < pip * 0.5 ? 'tp' : 'manual',
-        comment: x.comment || 'MT4',
+        comment: x.comment || (o.source ?? 'MT4'),
       });
     } else if (symbol === o.symbol) {
-      a.positions.push({ ticket: x.ticket, symbol, side: x.side, lots: x.lots, openTime: open, openPrice: x.openPrice, sl: x.sl, tp: x.tp, comment: x.comment || 'MT4' });
+      a.positions.push({ ticket: x.ticket, symbol, side: x.side, lots: x.lots, openTime: open, openPrice: x.openPrice, sl: x.sl, tp: x.tp, comment: x.comment || (o.source ?? 'MT4') });
     }
   }
   return a;
