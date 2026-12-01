@@ -105,3 +105,49 @@ export function propStatus(r: PropRules, a: Pick<Mt5Account, 'balance' | 'equity
     expires: from + r.idleDays * DAY,
   };
 }
+
+/** 合格に要る取引日数・取引回数（2 フェーズ。各フェーズ・プロ口座ごと） */
+export const MIN_DAYS = 3;
+export const MIN_TRADES = 10;
+
+/** 数えるのに要る取引の値（Mt4Trade の一部。時刻はサーバー時刻） */
+export interface PropTrade {
+  openServer: number;
+  closeServer: number | null;
+  profit: number;
+  swap: number;
+  commission: number;
+}
+
+export interface PropCounts {
+  /** 取引日数: 建てたか決済した日（サーバー時刻）の数 */
+  days: number;
+  /** 取引回数: 決済した取引の数 */
+  trades: number;
+  /** 15 秒・30 秒より短く決済した取引の数 */
+  under15: number;
+  under30: number;
+  /** 利益の偏り: （2 番目 + 3 番目）÷ 1 番目。勝ちが 3 回に満たなければ null */
+  qc: number | null;
+}
+
+export function propCounts(trades: readonly PropTrade[]): PropCounts {
+  const days = new Set<number>();
+  for (const t of trades) {
+    days.add(Math.floor(t.openServer / DAY));
+    if (t.closeServer !== null) days.add(Math.floor(t.closeServer / DAY));
+  }
+  const closed = trades.filter((t) => t.closeServer !== null);
+  const held = closed.map((t) => (t.closeServer! - t.openServer) / 1000);
+  const wins = closed
+    .map((t) => t.profit + t.swap + t.commission)
+    .filter((v) => v > 0)
+    .sort((a, b) => b - a);
+  return {
+    days: days.size,
+    trades: closed.length,
+    under15: held.filter((s) => s < 15).length,
+    under30: held.filter((s) => s < 30).length,
+    qc: wins.length >= 3 ? (wins[1] + wins[2]) / wins[0] : null,
+  };
+}

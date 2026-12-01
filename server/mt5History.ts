@@ -5,8 +5,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseMt5Account, type Mt5Account } from '../src/trade/prop.ts';
 
-/** MT5 の MQL5/Files（データフォルダが Dropbox にある）。環境変数 FXP_MT5_DIR で変えられる */
-export const DEFAULT_MT5_DIR = '/Users/ryo/Library/CloudStorage/Dropbox/MT5/MQL5/Files';
+/** MT5 の MQL5/Files/fxp（このフォルダだけ Dropbox につなぐ）。環境変数 FXP_MT5_DIR で変えられる */
+export const DEFAULT_MT5_DIR = '/Users/ryo/Library/CloudStorage/Dropbox/MT5/MQL5/Files/fxp';
 const mt5Dir = () => process.env.FXP_MT5_DIR || DEFAULT_MT5_DIR;
 
 /** その口座のファイル。口座番号でなければ null */

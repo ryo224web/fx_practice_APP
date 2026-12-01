@@ -4,7 +4,7 @@
 //| account (balance, equity) of the logged-in MT5 account to a CSV   |
 //| for FX Practice. It never trades and never sends prices or bars.  |
 //|                                                                    |
-//| Output: MQL5\Files\fx_practice_mt5_<login>.csv (one file per      |
+//| Output: MQL5\Files\fxp\fx_practice_mt5_<login>.csv (one file per  |
 //| account, so accounts never mix). Same columns as R_ExportHistory  |
 //| (MT4); the second line starts with #account.                      |
 //| Written when a trade opens / closes / its S/L or T/P moves, every |
@@ -13,14 +13,15 @@
 //| Kept as UTF-8 in git; npm run deploy-mt4 copies it to the MT5     |
 //| data folder as UTF-16. Japanese instructions: CLAUDE.md ("MT5").  |
 //+------------------------------------------------------------------+
-#property version     "1.00"
+#property version     "1.01"
 #property copyright   "R（FX Practice 用の自作ツール）"
 #property description "FX Practice 用に、ログイン中の口座の取引履歴と残高を書き出す EA です。注文は一切出しません。"
-#property description "MQL5\\Files\\fx_practice_mt5_口座番号.csv に書きます（口座ごとに別のファイル。時刻はサーバー時刻）。"
+#property description "MQL5\\Files\\fxp\\fx_practice_mt5_口座番号.csv に書きます（口座ごとに別のファイル。時刻はサーバー時刻）。"
 #property description "価格や 1 分足は書きません（FX Practice のチャートは TitanFX のまま）。"
 
 input int OpenSec = 60;   // Seconds between writes while positions are open
 input int IdleSec = 600;  // Seconds between writes otherwise
+input string Folder = "fxp"; // Output folder (in MQL5\Files; linked to Dropbox)
 
 string   g_last = "";
 datetime g_written = 0;
@@ -166,7 +167,8 @@ bool WriteAll()
                   volume > 0 ? cost * lots / volume : 0, PositionGetDouble(POSITION_SWAP), PositionGetDouble(POSITION_PROFIT), PositionGetString(POSITION_COMMENT));
    }
 
-   string name = "fx_practice_mt5_" + IntegerToString(login) + ".csv";
+   FolderCreate(Folder);
+   string name = Folder + "\\fx_practice_mt5_" + IntegerToString(login) + ".csv";
    int f = FileOpen(name + ".tmp", FILE_WRITE | FILE_TXT | FILE_ANSI, '\t', CP_UTF8);
    if(f == INVALID_HANDLE)
    {

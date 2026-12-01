@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseMt5Account, propStatus, type PropRules } from '../src/trade/prop';
+import { parseMt5Account, propCounts, propStatus, type PropRules } from '../src/trade/prop';
 import { parseHistoryCsv } from '../src/mt4/history';
 import { mt5Accounts, mt5File } from '../server/mt5History';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -66,5 +66,21 @@ describe('口座ごとのファイル', () => {
     expect(mt5File('111', dir)).toBe(path.join(dir, 'fx_practice_mt5_111.csv'));
     expect(mt5File('../111', dir)).toBeNull();
     await rm(dir, { recursive: true });
+  });
+});
+
+describe('取引日数・回数', () => {
+  const D = 86_400_000;
+  const t = (open: number, close: number | null, profit = 10) => ({ openServer: open, closeServer: close, profit, swap: 0, commission: 0 });
+  it('建てた日・決済した日（サーバー時刻）を数え、回数は決済した数', () => {
+    expect(propCounts([])).toEqual({ days: 0, trades: 0, under15: 0, under30: 0, qc: null });
+    // 同じ日の 2 回・日をまたいだ 1 回・保有中 1 回
+    const c = propCounts([t(D, D + 60_000), t(D + 1, D + 70_000), t(D + D - 1000, 2 * D + 60_000), t(5 * D, null)]);
+    expect(c).toMatchObject({ days: 3, trades: 3 });
+  });
+  it('短い決済と利益の偏り', () => {
+    const c = propCounts([t(0, 10_000, 100), t(0, 20_000, 50), t(0, 60_000, 40), t(0, 60_000, -500)]);
+    expect(c).toMatchObject({ under15: 1, under30: 2 });
+    expect(c.qc).toBeCloseTo(0.9);
   });
 });

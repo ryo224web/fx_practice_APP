@@ -5042,6 +5042,7 @@ function renderProp() {
     rules: state.prop!,
     account: propAccount,
     lastTrade: times.length ? Math.max(...times) : null,
+    trades: m.trades,
     now,
     serverDay: server - (server % 86_400_000),
     error,

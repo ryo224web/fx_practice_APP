@@ -1801,3 +1801,74 @@ th.sortable:hover {
 #prop-bar #prop-set {
   margin-left: auto;
 }
+
+#prop-bar .prop-rules {
+  color: var(--accent);
+  margin-left: auto;
+  cursor: help;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+#prop-bar .prop-pop {
+  display: none;
+  position: fixed;
+  right: 10px;
+  z-index: 50;
+  /* 隙間があると、文字から一覧へ動かす間に消える */
+  margin-top: 0;
+  width: min(930px, calc(100vw - 120px));
+  max-height: calc(100vh - 80px);
+  font-size: 19.5px;
+  overflow-y: auto;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  white-space: normal;
+  cursor: default;
+}
+#prop-bar .prop-rules:hover .prop-pop,
+#prop-bar .prop-rules:focus .prop-pop {
+  display: block;
+}
+#prop-bar .prop-pop h4 {
+  margin: 8px 0 2px;
+  font-size: 17px;
+  color: var(--muted);
+}
+#prop-bar .prop-pop h4:first-child {
+  margin-top: 0;
+}
+#prop-bar .prop-pop ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#prop-bar .prop-pop li {
+  display: flex;
+  gap: 12px;
+  padding: 1px 0;
+}
+#prop-bar .prop-pop li i {
+  flex: none;
+  width: 24px;
+  font-style: normal;
+  color: var(--muted);
+}
+#prop-bar .prop-pop li.ok i {
+  color: var(--pos);
+}
+#prop-bar .prop-pop li.ng i,
+#prop-bar .prop-pop li.ng b {
+  color: var(--neg);
+}
+#prop-bar .prop-pop p {
+  margin: 8px 0 0;
+  font-size: 15px;
+  color: var(--muted);
+}
+#prop-bar .prop-rules + #prop-set {
+  margin-left: 0;
+}
