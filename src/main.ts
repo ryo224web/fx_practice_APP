@@ -1082,7 +1082,7 @@ function renderTerminal(force = false) {
   if (!force && playing && now - lastTerminalRender < 200) return;
   lastTerminalRender = now;
   const scroll = termBody.scrollTop;
-  const ctx = { account: shownAccount(), readOnly: mt4Mode(), feed, index: cursor, digits: md.digits, time: (t: number) => formatTime(t, state.zone, rule) };
+  const ctx = { account: shownAccount(), readOnly: mt4Mode(), historySort: state.historySort, feed, index: cursor, digits: md.digits, time: (t: number) => formatTime(t, state.zone, rule) };
   const tab = state.terminalTab as TerminalTab;
   document.querySelectorAll<HTMLButtonElement>('#terminal-tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
   if (tab === 'memo') {
@@ -3990,6 +3990,12 @@ function setupControls() {
     if (action === 'export-csv') exportStats('csv');
     if (action === 'export-html') exportStats('html');
     if (action === 'mt4-auto') void startMt4Auto();
+    if (action === 'history-sort') {
+      const order = ['time', 'loss', 'win'] as const;
+      state.historySort = order[(order.indexOf(state.historySort ?? 'time') + 1) % 3];
+      renderTerminal(true);
+      save();
+    }
     if (action === 'mt4-sort') {
       state.mt4OldestFirst = !state.mt4OldestFirst;
       renderTerminal(true);

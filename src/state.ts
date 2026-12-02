@@ -133,6 +133,8 @@ export interface AppState {
   prop?: PropRules;
   /** 「MT4 履歴」タブで古い取引を上にする（無ければ新しい取引が上） */
   mt4OldestFirst?: boolean;
+  /** 口座履歴の並べ方（損益の見出しのクリックで切り替える） */
+  historySort?: 'time' | 'loss' | 'win';
 }
 
 export interface ProjectMeta {

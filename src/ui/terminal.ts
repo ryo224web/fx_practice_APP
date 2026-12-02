@@ -13,7 +13,12 @@ interface Ctx {
   time: (t: number) => string;
   /** 決済・削除の ✕ を出さない（MT4 の取引の口座） */
   readOnly?: boolean;
+  /** 口座履歴の並べ方: 時刻順・負け（損益の小さい順）・勝ち（大きい順） */
+  historySort?: HistorySort;
 }
+
+export type HistorySort = 'time' | 'loss' | 'win';
+const SORT_LABEL: Record<HistorySort, string> = { time: '', loss: ' ▲負け', win: ' ▼勝ち' };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 /** MT4 と同じく、未設定は 0 と表示する */
@@ -65,9 +70,12 @@ export function renderTrade(c: Ctx): string {
 }
 
 export function renderHistory(c: Ctx): string {
+  const by = c.historySort ?? 'time';
+  // 損益で並べるときは、入金・取り消した注文は下にまとめる
+  const plOf = (h: HistoryRow) => (h.kind === 'trade' ? h.profit : by === 'loss' ? Infinity : -Infinity);
   const rows = c.account.history
     .slice()
-    .sort((x, y) => closeTime(x) - closeTime(y))
+    .sort((x, y) => (by === 'loss' ? plOf(x) - plOf(y) : by === 'win' ? plOf(y) - plOf(x) : 0) || closeTime(x) - closeTime(y))
     .map((h) => {
       if (h.kind === 'balance')
         return `<tr><td>${h.ticket}</td><td>${c.time(h.time)}</td><td>balance</td><td colspan="9">${esc(h.comment)}</td>${money(h.amount)}</tr>`;
@@ -83,7 +91,7 @@ export function renderHistory(c: Ctx): string {
   const pl = c.account.history.reduce((s, h) => s + (h.kind === 'trade' ? h.profit : 0), 0);
   const dep = c.account.history.reduce((s, h) => s + (h.kind === 'balance' ? h.amount : 0), 0);
   const summary = `<tr class="summary"><td colspan="13">損益: <b class="${pl < 0 ? 'neg' : ''}">${formatMoney(pl)}</b>　入金: <b>${formatMoney(dep)}</b>　出金: <b>0</b>　残高: <b>${formatMoney(c.account.balance)}</b> JPY</td></tr>`;
-  return `<table><thead><tr><th>注文番号</th><th>注文時間</th><th>取引種別</th><th>数量</th><th>通貨ペア</th><th>価格</th><th>決済逆指値(S/L)</th><th>決済指値(T/P)</th><th>決済時間</th><th>価格</th><th>手数料</th><th>スワップ</th><th>損益</th></tr></thead>
+  return `<table><thead><tr><th>注文番号</th><th>注文時間</th><th>取引種別</th><th>数量</th><th>通貨ペア</th><th>価格</th><th>決済逆指値(S/L)</th><th>決済指値(T/P)</th><th>決済時間</th><th>価格</th><th>手数料</th><th>スワップ</th><th class="sortable" data-action="history-sort" title="クリックで並べ方を切り替える（時刻順 → 負けが上 → 勝ちが上）">損益${SORT_LABEL[by]}</th></tr></thead>
     <tbody>${rows.join('')}${summary}</tbody></table>`;
 }
 
