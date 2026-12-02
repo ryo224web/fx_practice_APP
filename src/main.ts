@@ -112,7 +112,7 @@ function visiblePanes(): ChartPane[] {
   return panes.filter((p) => !p.el.hidden);
 }
 
-const LAYOUT_PANES: Record<Layout, number> = { '1': 1, '2h': 2, '2v': 2, '4': 4 };
+const LAYOUT_PANES: Record<Layout, number> = { '1': 1, '2h': 2, '2v': 2, '3l': 3, '4': 4 };
 const DEFAULT_PANE_TFS: Timeframe[] = ['M15', 'H4', 'H1', 'M5'];
 
 // ---------------- 状態 ----------------

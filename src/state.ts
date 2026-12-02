@@ -74,7 +74,8 @@ export interface Mt4State {
 }
 
 /** チャートの並べ方: 1 枚 / 左右に 2 枚 / 上下に 2 枚 / 2×2 */
-export type Layout = '1' | '2h' | '2v' | '4';
+/** 3l: 左に上下 2 枚・右に 1 枚（2026-12-02） */
+export type Layout = '1' | '2h' | '2v' | '3l' | '4';
 
 /** チャートごとの設定 */
 export interface PaneState {
