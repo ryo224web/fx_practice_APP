@@ -315,6 +315,12 @@ td.sell {
   user-select: none;
 }
 
+.pane .countdown .cd-head {
+  font-size: 0.75em;
+  font-weight: 600;
+  color: var(--muted);
+}
+
 .pane .legend b {
   color: var(--fg);
   font-weight: 600;

@@ -474,7 +474,15 @@ export class ChartPane {
     const end = periodStartUtc(start + TIMEFRAMES[this.tf] * 90_000, this.tf, rule);
     const s = Math.max(0, Math.ceil((end - now!) / 1000));
     const [d, h, m, sec] = [Math.floor(s / 86400), Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60, s % 60];
-    this.countdown.textContent = d ? `残り ${d} 日 ${h} 時間` : h ? `残り ${h} 時間 ${m} 分` : `残り ${m} 分 ${String(sec).padStart(2, '0')} 秒`;
+    // 上に銘柄と時間足（どのチャートの残り時間か分かるように。2026-12-02）
+    const head = `${this.host.symbol().toUpperCase()} ${this.tf}`;
+    const rest = d ? `残り ${d} 日 ${h} 時間` : h ? `残り ${h} 時間 ${m} 分` : `残り ${m} 分 ${String(sec).padStart(2, '0')} 秒`;
+    if (this.countdown.dataset.head !== head) {
+      this.countdown.dataset.head = head;
+      this.countdown.innerHTML = '<div class="cd-head"></div><div class="cd-rest"></div>';
+      this.countdown.querySelector('.cd-head')!.textContent = head;
+    }
+    this.countdown.querySelector('.cd-rest')!.textContent = rest;
     this.countdown.hidden = false;
   }
 
