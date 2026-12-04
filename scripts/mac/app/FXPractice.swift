@@ -18,7 +18,11 @@ let info = Bundle.main.infoDictionary ?? [:]
 let port = info["FXPPort"] as? String ?? "5173"
 let viteArgs = info["FXPViteArgs"] as? String ?? ""
 let appURL = URL(string: "http://localhost:\(port)")!
-let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/fx-practice.log")
+/// 動作確認のときは Info.plist の FXPLogFile で別の記録にする（本物の記録を空にしないように）
+let logURL = (info["FXPLogFile"] as? String).map { URL(fileURLWithPath: $0) }
+  ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/fx-practice.log")
+/// server/nodeWatch.ts の NODE_CHANGED_EXIT と同じ
+let nodeChangedExit: Int32 = 75
 
 /// FP が 5173 番で動いているか（別のアプリが使っているときは false）
 func fpRunning() -> Bool {
@@ -97,21 +101,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
   }
 
   /// サーバーが動いていなければ起動して、動き出すまで待つ（最大 20 秒）
-  func startServerIfNeeded() -> Bool {
+  /// restart: node が入れ替わって起動し直すとき（記録を空にせず、続けて書く）
+  func startServerIfNeeded(restart: Bool = false) -> Bool {
     if fpRunning() { return true }
     if portBusy() { return false }
     let dir = Bundle.main.object(forInfoDictionaryKey: "FXPProjectDir") as? String ?? ""
-    FileManager.default.createFile(atPath: logURL.path, contents: nil)
+    if !restart || !FileManager.default.fileExists(atPath: logURL.path) {
+      FileManager.default.createFile(atPath: logURL.path, contents: nil)
+    }
     let log = try? FileHandle(forWritingTo: logURL)
+    log?.seekToEndOfFile()
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-    p.arguments = ["-c", "cd \"$FXP_DIR\" && exec npx vite --port \(port) --strictPort \(viteArgs)"]
+    // npx を挟まず vite を直接動かす（終わり方の番号がそのまま届くように）
+    p.arguments = ["-c", "cd \"$FXP_DIR\" && exec ./node_modules/.bin/vite --port \(port) --strictPort \(viteArgs)"]
     var env = ProcessInfo.processInfo.environment
     env["FXP_DIR"] = dir
     env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + (env["PATH"] ?? "")
+    // node が入れ替わったらサーバーは 75 番で終わる（server/nodeWatch.ts）。そのときは起動し直す
+    env["FXP_RESTART_ON_NODE_CHANGE"] = "1"
     p.environment = env
     p.standardOutput = log
     p.standardError = log
+    p.terminationHandler = { [weak self] proc in
+      guard proc.terminationReason == .exit, proc.terminationStatus == nodeChangedExit else { return }
+      DispatchQueue.main.async { self?.restartServer(proc) }
+    }
     do { try p.run() } catch { return false }
     server = p
     for _ in 0..<100 {
@@ -120,6 +135,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
       Thread.sleep(forTimeInterval: 0.2)
     }
     return false
+  }
+
+  /// node が入れ替わってサーバーが終わったとき: 新しい node で起動し直し、画面を読み直す。
+  /// 新しい node になると Mac がまた許可（Dropbox を読む・接続を受け付ける）を聞くので、その画面がこの時に出る
+  func restartServer(_ old: Process) {
+    if quitting || server !== old { return }
+    server = nil
+    appendLog("[fxp] node が入れ替わったので、サーバーを起動し直します")
+    // 書きかけはブラウザの控えに入る（サーバーはもう無い）。読み直したあと新しい方を使う
+    web.callAsyncJavaScript("if (window.__fxpFlush) await window.__fxpFlush();", arguments: [:], in: nil, in: .page) { _ in
+      DispatchQueue.global().async {
+        let ok = self.startServerIfNeeded(restart: true)
+        DispatchQueue.main.async {
+          if self.quitting { return }
+          if ok {
+            self.web.load(URLRequest(url: appURL))
+          } else {
+            self.alert("FX Practice のサーバーを起動し直せませんでした", "FX Practice を開き直してください。\n記録: ~/Library/Logs/fx-practice.log")
+          }
+        }
+      }
+    }
+  }
+
+  func appendLog(_ s: String) {
+    guard let h = try? FileHandle(forWritingTo: logURL) else { return }
+    h.seekToEndOfFile()
+    h.write((s + "\n").data(using: .utf8)!)
+    try? h.close()
   }
 
   /// 自分で起動したサーバーを止める（npx の下で動く vite も含めて、5173 番で待っているものを止める）
