@@ -167,7 +167,8 @@ td.sell {
 /* チャートの上の真ん中の帯（過去の取引を見ている・成績の並びを順に見る） */
 #chart-banners {
   position: absolute;
-  top: 6px;
+  /* チャートの左上の「銘柄 時間足 始値…」（.legend。上 6px に 1 行）にかぶらないよう、その下に置く（2026-12-04） */
+  top: 30px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 6;
