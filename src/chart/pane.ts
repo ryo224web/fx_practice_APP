@@ -58,6 +58,8 @@ export interface PaneHost {
   unlead(pane: ChartPane): void;
   /** マウスの真ん中のボタンで十字線を出す・消す */
   toggleCrosshair(): void;
+  /** 十字線を出している間に、マウスが乗っているチャートで十字線が動いた（null は外へ出た） */
+  crosshairMoved(pane: ChartPane, at: { t: number; price: number } | null): void;
   /** 十字線を出しているか */
   crosshairOn(): boolean;
   /** 1 pip の値幅（測るときに使う） */
@@ -462,6 +464,16 @@ export class ChartPane {
       // （リプレイ中は今の時刻より先の足もデータにはあるが、チャートに渡しているのは今の足まで）
       const future = this.host.crosshairOn() && !p.time && p.logical !== undefined && p.logical > this.shown.k - this.shown.start;
       this.drawings.setFutureCrosshair(future ? this.mapper.toTime(Math.round(p.logical!)) : null);
+      // 十字線を出している間は、マウスが乗っているチャートの十字線をほかのチャートにも出す（同じ時刻の足・同じ価格。2026-12-04）
+      if (this.mouseInside && this.host.crosshairOn()) {
+        const price = p.point ? this.series.coordinateToPrice(p.point.y) : null;
+        this.host.crosshairMoved(this, p.point && p.logical !== undefined && price !== null ? { t: this.mapper.toTime(p.logical), price } : null);
+      }
+    });
+    el.addEventListener('mouseenter', () => (this.mouseInside = true));
+    el.addEventListener('mouseleave', () => {
+      this.mouseInside = false;
+      this.host.crosshairMoved(this, null);
     });
   }
 
@@ -1029,6 +1041,20 @@ export class ChartPane {
     const bh = this.styleBar.offsetHeight;
     this.styleBar.style.right = `${Math.max(0, Math.min(w - bw, p.right))}px`;
     this.styleBar.style.top = `${Math.max(0, Math.min(h - bh, p.top))}px`;
+  }
+
+  /** マウスが乗っているか（十字線をほかのチャートに出す元） */
+  private mouseInside = false;
+
+  /** ほかのチャートの十字線に合わせる: t（UTC）を含む足に縦の線、price に横の線。null なら消す */
+  mirrorCrosshair(at: { t: number; price: number } | null) {
+    if (this.el.hidden || this.mouseInside) return;
+    const i = at ? Math.floor(this.mapper.toLogical(at.t) + 1e-9) : -1;
+    const bar = i >= 0 ? this.series.dataByIndex(i) : null;
+    // その足が画面の外なら出さない（画面の端に半端な時刻の札が出た）
+    const r = this.chart.timeScale().getVisibleLogicalRange();
+    if (!at || !bar || !r || i < r.from || i > r.to) return this.chart.clearCrosshairPosition();
+    this.chart.setCrosshairPosition(at.price, bar.time, this.series);
   }
 
   setCrosshair(on: boolean) {

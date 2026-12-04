@@ -3603,6 +3603,9 @@ function createPanes() {
       if (leader === p) leader = null;
     },
     toggleCrosshair: () => setCrosshair(!crosshairOn),
+    crosshairMoved: (p, at) => {
+      for (const x of visiblePanes()) if (x !== p) x.mirrorCrosshair(at);
+    },
     crosshairOn: () => crosshairOn,
     pip: () => spec.pip,
     palette: () => palette,
