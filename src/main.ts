@@ -3599,6 +3599,9 @@ function createPanes() {
     activate: setActivePane,
     nearLeftEdge: (p) => (peek ? void peekEarlier() : loadEarlier(p)),
     lead: (p) => (leader = p),
+    unlead: (p) => {
+      if (leader === p) leader = null;
+    },
     toggleCrosshair: () => setCrosshair(!crosshairOn),
     crosshairOn: () => crosshairOn,
     pip: () => spec.pip,

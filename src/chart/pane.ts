@@ -54,6 +54,8 @@ export interface PaneHost {
   rangeChanged(pane: ChartPane): void;
   /** マウスがこのチャートに入った（このチャートの動きにほかを合わせる） */
   lead(pane: ChartPane): void;
+  /** マウスがチャートの外へ出た（連動の元をやめる） */
+  unlead(pane: ChartPane): void;
   /** マウスの真ん中のボタンで十字線を出す・消す */
   toggleCrosshair(): void;
   /** 十字線を出しているか */
@@ -343,6 +345,17 @@ export class ChartPane {
 
     el.addEventListener('mousedown', () => host.activate(this), true);
     el.addEventListener('mouseenter', () => host.lead(this));
+    // チャートの外へ出たら、連動の元にしない（ターミナルの行のダブルクリックなどで全部のチャートを動かしたとき、
+    // 最後にマウスが乗っていたチャートの動きにほかが合わせ直されて、M1 が取引の所から外れた。2026-12-04）。
+    // ドラッグしたまま外へ出たときは、離すまで元のまま
+    el.addEventListener('mouseleave', (e) => {
+      if (!e.buttons) return host.unlead(this);
+      const up = (ev: MouseEvent) => {
+        window.removeEventListener('mouseup', up, true);
+        if (!el.contains(ev.target as Node)) host.unlead(this);
+      };
+      window.addEventListener('mouseup', up, true);
+    });
     // 真ん中のボタン（ホイールを押す）をクリックすると十字線を出す・消す（MT4 と同じ。ブラウザの自動スクロールは止める）。
     // 十字線を出している間は、左ボタンでドラッグすると押した所から今のマウスの所までを測る（MT4 と同じ。本数 / pips / 価格）。
     // そのドラッグではチャートを動かさない。離すと測った線も十字線も消える（MT4 と同じ）
