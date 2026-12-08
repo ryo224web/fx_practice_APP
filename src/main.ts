@@ -718,10 +718,13 @@ function setRciAlerts(list: PriceAlert[], send = true) {
 const rciLevel = (v: number, inside?: boolean) => (inside ? Math.max(1, Math.abs(snapRci(v))) : snapRci(v));
 
 function setupRciPane(p: ChartPane) {
+  // 価格データを読み終える前にチャートが描かれることがあるので、md が無ければ何も出さない
   p.indicators.rciAlerts = () =>
-    rciAlertsOf(md.symbol)
-      .filter((a) => a.tf === p.tf)
-      .map((a) => ({ id: a.id, period: a.rci!.period, level: a.p, inside: !!a.rci!.inside }));
+    !md
+      ? []
+      : rciAlertsOf(md.symbol)
+          .filter((a) => a.tf === p.tf)
+          .map((a) => ({ id: a.id, period: a.rci!.period, level: a.p, inside: !!a.rci!.inside }));
   p.onRciContext = (e, v, lines) => {
     if (!alertsLoaded) return toast('アラートの一覧を読めていません（開発サーバーに届きません）');
     const sym = md.symbol;

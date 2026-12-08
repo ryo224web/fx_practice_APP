@@ -415,6 +415,8 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
   private placing: string | null = null;
   /** 描いている途中のポリライン（最後の点はマウスに付いてくる仮の点） */
   private polyId: string | null = null;
+  /** ポリラインを終えた時刻（その直後のダブルクリックを無視する） */
+  private polyEndedAt = 0;
 
   constructor(
     private readonly el: HTMLElement,
@@ -571,6 +573,9 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
       this.finishPoly();
       return;
     }
+    // ポリラインを終えるクリック（引いた線の上）は、その前の点のクリックと合わせてダブルクリックになることがある。
+    // 終えた直後のダブルクリックでは、できた線のロックなどを切り替えない（2026-12-08）
+    if (performance.now() - this.polyEndedAt < 800) return;
     // ⌘ + クリックで続けて選んでいるときは、ダブルクリックとみなさない（ロックなどが切り替わらないように）
     if (e.metaKey && !this.tool) return;
     const m = this.tool ? null : this.mouse(e);
@@ -723,6 +728,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
   private endPoly() {
     const d = this.drawings.find((x) => x.id === this.polyId);
     this.polyId = null;
+    this.polyEndedAt = performance.now();
     if (!d) return;
     d.points.pop();
     const pts: Drawing['points'] = [];
