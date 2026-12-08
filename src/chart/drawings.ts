@@ -1698,26 +1698,26 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
     }
     e.preventDefault();
     e.stopPropagation();
+    // Shift + 右クリックは、つながった線をまとめて消す（つながっていなければその図形だけ）。ロックしていても消す
+    // （ロックは間違って動かさないため。Shift を押して消すのは消したいとき。2026-12-08）
     if (e.shiftKey) {
       const lines = connectedLines(this.drawings, hit.id);
-      if (lines.length > 1) {
-        this.deleteLines(lines);
-        return;
-      }
+      this.deleteLines(lines.length > 1 ? lines : this.drawings.filter((d) => d.id === hit.id));
+      return;
     }
     this.selectedId = hit.id;
     this.deleteSelected();
   }
 
-  /** つながった線をまとめて消す（ロックした線は残す） */
+  /** つながった線をまとめて消す（Shift + 右クリック。ロックした線も消す。⌘Z で戻せる） */
   private deleteLines(lines: Drawing[]) {
-    const ids = new Set(lines.filter((d) => !d.locked).map((d) => d.id));
+    const ids = new Set(lines.map((d) => d.id));
     if (!ids.size) return;
     this.drawings = this.drawings.filter((d) => !ids.has(d.id));
     this.selectedId = null;
     this.onChange();
     this.refresh();
-    this.onDeleteLines(ids.size);
+    if (ids.size > 1) this.onDeleteLines(ids.size);
   }
 
   /** つながった線をまとめて消したとき（消した本数） */

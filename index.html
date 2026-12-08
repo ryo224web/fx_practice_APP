@@ -54,6 +54,7 @@
           <option value="server">サーバー時間</option>
         </select>
       </label>
+      <button id="rci-monitor-btn" aria-pressed="false" title="RCI の向きのモニター（M1〜D1 の RCI25 の向きを並べ、全部そろったらスイッチが ON）">RCI 向き</button>
       <button id="quick-notes-btn" aria-pressed="false" title="簡易メモ（フォルダ分けした階層つきの箇条書き。全部のプロジェクトで共通）">📝 メモ</button>
       <button id="settings-btn" title="設定: インジケーター（移動平均・RCI・ZigZag・MACD）／図形の色と線の太さ／フィボナッチの水準／定型／キー。上のタブで切り替える">⚙ 設定</button>
       <span id="status"></span>
@@ -85,8 +86,9 @@
         </label>
         <label id="eo-entry-row">エントリー <span class="pair"><input id="eo-entry" type="number" step="any" /><small id="eo-entry-info"></small></span></label>
         <label>損切り（S/L） <span class="pair"><input id="eo-sl" type="number" step="any" /><small id="eo-sl-pips"></small></span></label>
-        <label>利確（T/P） <span class="pair"><input id="eo-tp" type="number" step="any" placeholder="なし" /><small id="eo-tp-pips"></small></span></label>
-        <div class="eo-row" title="T/P を S/L の幅の何倍の所に置き続けるか（S/L・エントリーを動かすと T/P が付いてくる。T/P の線をドラッグするとその RR に変わる）">RR 連動 <span class="pair"><span id="eo-rr" class="eo-seg"><button type="button" data-rr="0">切</button><button type="button" data-rr="1">1</button><button type="button" data-rr="1.5">1.5</button><button type="button" data-rr="2">2</button><button type="button" data-rr="3">3</button></span><input id="eo-rr-val" type="number" step="0.1" min="0.1" title="好きな比率（1:x）" /></span></div>
+        <div class="eo-row" title="T/P を置かない手法を試すときは OFF（T/P なしで注文する。このプロジェクトに覚える）">T/P <button type="button" id="eo-tp-on" class="ios-sw" role="switch" aria-checked="true" aria-label="T/P を置く"></button></div>
+        <label id="eo-tp-row">利確（T/P） <span class="pair"><input id="eo-tp" type="number" step="any" placeholder="なし" /><small id="eo-tp-pips"></small></span></label>
+        <div class="eo-row" id="eo-rr-row" title="T/P を S/L の幅の何倍の所に置き続けるか（S/L・エントリーを動かすと T/P が付いてくる。T/P の線をドラッグするとその RR に変わる）">RR 連動 <span class="pair"><span id="eo-rr" class="eo-seg"><button type="button" data-rr="0">切</button><button type="button" data-rr="1">1</button><button type="button" data-rr="1.5">1.5</button><button type="button" data-rr="2">2</button><button type="button" data-rr="3">3</button></span><input id="eo-rr-val" type="number" step="0.1" min="0.1" title="好きな比率（1:x）" /></span></div>
         <div id="eo-calc"></div>
         <button id="eo-send" class="buy">—</button>
         <p class="hint">チャートの太い線（S/L・T/P・エントリー）をドラッグして動かせます。S/L をエントリーより下に置くと買い、上に置くと売りになります。RR 連動（1 なら 1:1）を入れると、T/P が S/L の幅 × 比率の所に付いてきます。</p>

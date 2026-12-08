@@ -2,6 +2,7 @@
 // 保存先は開発サーバー（Dropbox の settings.json。server/projectStore.ts）なので、どの Mac でも同じ。
 // 届かなければブラウザの中の控えを使う。
 
+import type { RciMonitorConfig } from './ui/rciMonitor';
 import type { NoteBook, NoteItem } from './ui/quickNotes';
 import type { LossReason } from './trade/lossReasons';
 import type { RciZoneConfig } from './chart/rciZone';
@@ -43,6 +44,8 @@ export interface AppSettings {
   statsHours?: { from: number; to: number };
   /** RCI の 0 付近を背景で知らせる（決めた時間足の RCI が ±level の内側の時間を、全部のチャートで塗る。src/chart/rciZone.ts） */
   rciZone?: RciZoneConfig;
+  /** RCI の向きのモニター（M1〜D1 の向きがそろったら ON。src/ui/rciMonitor.ts） */
+  rciMonitor?: RciMonitorConfig;
   /** 敗因の一覧（成績タブの「敗因別」。src/trade/lossReasons.ts） */
   lossReasons?: LossReason[];
   /** 勝因の一覧（勝った取引に付ける。成績タブの「勝因別」） */

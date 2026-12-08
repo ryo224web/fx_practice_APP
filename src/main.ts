@@ -58,6 +58,7 @@ import { notebookFrom, setupQuickNotes, type NoteBook } from './ui/quickNotes';
 import { DEFAULT_RCI_ZONE, type RciZoneConfig } from './chart/rciZone';
 import { fireAlert } from './ui/alerts';
 import { rciAt } from './indicators/calc';
+import { DEFAULT_RCI_MONITOR, MONITOR_TFS, newRciCache, rciDir, setupRciMonitor, type RciCache, type RciDir, type RciMonitorConfig } from './ui/rciMonitor';
 import { simulateTp, summarizeTp, TP_MULTIPLES, type TpSimRow } from './trade/tpSim';
 import { DEFAULT_LOSS_REASONS, DEFAULT_WIN_REASONS, isWin, missingReasons, newReasonId, tallyByName, tallyReasons, type LossReason } from './trade/lossReasons';
 import { initSymbolMenu, orderSymbols, placeRightColumn } from './ui/symbolMenu';
@@ -139,6 +140,8 @@ const aggCache = new Map<
 let loadingEarlier = false;
 let loadingLater = false;
 let lastTerminalRender = 0;
+/** 最後にターミナルに入れた中身（同じなら作り直さない） */
+let lastTerminalHtml = '';
 
 const feed: PriceFeed = {
   get bid() {
@@ -927,6 +930,7 @@ async function applyLive(r: LiveMsg) {
     liveFrame = 0;
     if (!live) return;
     renderChart(false, true);
+    updateRciMonitor();
     const b = liveBar;
     if (b && cursor === md.bid.length - 1) {
       const spread = md.ask[cursor].c - md.bid[cursor].c;
@@ -1099,7 +1103,7 @@ function renderTerminal(force = false) {
     }
     return;
   }
-  termBody.innerHTML =
+  const html =
     tab === 'history'
       ? renderHistory(ctx)
       : tab === 'stats'
@@ -1107,9 +1111,15 @@ function renderTerminal(force = false) {
         : tab === 'mt4'
           ? renderMt4(mt4Rows(), mt4Info(), md.digits, ctx.time, !!state.mt4OldestFirst)
           : renderTrade(ctx);
+  // 中身が変わっていなければ作り直さない（再生中は 0.2 秒ごとに来るので、MT4 履歴の数百行を毎回作り直して重かった。2026-12-04）
+  // 札の印（markTagBadges）は作り直した中身に付ける（作り直さないときに付けると、印が積み重なる）
+  if (force || html !== lastTerminalHtml || !termBody.firstElementChild || termBody.querySelector('#memo')) {
+    termBody.innerHTML = html;
+    lastTerminalHtml = html;
+    markTagBadges();
+  }
   termBody.scrollTop = scroll;
   markPickedRow();
-  markTagBadges();
   document.querySelectorAll<HTMLButtonElement>('#terminal-tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
 }
 
@@ -1538,7 +1548,37 @@ function refresh() {
   renderChart();
   renderQuotes();
   renderTerminal();
+  updateRciMonitor();
   save();
+}
+
+// ---------------- RCI の向きのモニター ----------------
+let rciMonitorCfg: RciMonitorConfig = DEFAULT_RCI_MONITOR;
+let updateRciMonitor: () => void = () => {};
+
+/** M1〜D1 の RCI の向き（今の足は今の価格で計算。ライブでできかけの足があればその価格） */
+const rciMonitorCache = new Map<string, RciCache>();
+function rciDirections(period: number, margin: number): Record<string, RciDir> | null {
+  if (peek || !md?.bid.length || !(cursor >= 0)) return null;
+  const f = !peek && live && liveBar && liveBarSym === md.symbol && liveBar.t > (md.bid[md.bid.length - 1]?.t ?? Infinity) && cursor === md.bid.length - 1 ? liveBar : null;
+  const price = f ? f.c : md.bid[cursor].c;
+  const out: Record<string, RciDir> = {};
+  for (const tf of MONITOR_TFS) {
+    const { agg, times, closes } = getAgg(tf);
+    const k = lastLE(agg.starts, cursor);
+    // できかけの足が、まだ足の無い次の足のものか（M1 なら毎分、長い時間足は区切りをまたいだとき）
+    const newBar = !!f && k >= 0 && f.t >= times[k] + TIMEFRAMES[tf] * 60_000 && (tf === 'M1' || isNewBar(tf, times[k], f.t));
+    let cache = rciMonitorCache.get(tf);
+    if (!cache) rciMonitorCache.set(tf, (cache = newRciCache()));
+    out[tf] = rciDir(closes, k, period, price, newBar, margin, cache);
+  }
+  return out;
+}
+
+/** t が start で始まる足より後の足か（週末・休みで足の長さちょうどでないこともあるので、区切りで見る） */
+function isNewBar(tf: Timeframe, start: number, t: number) {
+  const k2 = aggregateWithIndex([{ t: start, o: 0, h: 0, l: 0, c: 0 }, { t, o: 0, h: 0, l: 0, c: 0 }] as Bar[], tf, rule).bars.length;
+  return k2 > 1;
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -2430,13 +2470,15 @@ function eoSetDefaults() {
   const d = Math.max(spec.pip, span ? span * 0.06 : 20 * spec.pip);
   e.entry = e.mode === 'pending' ? roundPrice(bid) : null;
   e.sl = roundPrice(bid - d);
-  e.tp = roundPrice(bid + 2 * d);
+  e.tp = e.noTp ? null : roundPrice(bid + 2 * d);
   eoApplyRR();
 }
 
 /** RR 連動のとき、T/P をエントリーから S/L の幅 × 比率の所に置く */
 function eoApplyRR() {
   const e = eo();
+  // T/P を置かないときは、いつも無し
+  if (e.noTp) return void (e.tp = null);
   if (!e.rr || e.sl === null) return;
   const c = eoCalc();
   if (!c.ok) return;
@@ -2487,6 +2529,9 @@ function eoRender() {
   eoApplyRR();
   for (const b of $('#eo-mode').querySelectorAll<HTMLButtonElement>('button')) b.setAttribute('aria-pressed', String(b.dataset.mode === e.mode));
   for (const b of $('#eo-rr').querySelectorAll<HTMLButtonElement>('button')) b.setAttribute('aria-pressed', String(Number(b.dataset.rr) === (e.rr ?? 0)));
+  $('#eo-tp-on').setAttribute('aria-checked', String(!e.noTp));
+  $('#eo-tp-row').hidden = !!e.noTp;
+  $('#eo-rr-row').hidden = !!e.noTp;
   const rrVal = $<HTMLInputElement>('#eo-rr-val');
   if (document.activeElement !== rrVal) rrVal.value = e.rr ? String(e.rr) : '';
   $<HTMLSelectElement>('#eo-unit').value = e.riskUnit;
@@ -2616,6 +2661,17 @@ function setupEasyOrder() {
     eoRatioFromTp();
     refresh();
   });
+  // T/P の ON・OFF（ON に戻したら、今の S/L の幅の 2 倍の所か RR 連動の所に置く）
+  $('#eo-tp-on').addEventListener('click', () => {
+    const no = !e().noTp;
+    e().noTp = no;
+    if (no) e().tp = null;
+    else {
+      const c = eoCalc();
+      if (c.ok && e().sl !== null) e().tp = roundPrice(c.entry + (e().rr ?? 2) * (c.entry - e().sl!));
+    }
+    refresh();
+  });
   // RR 連動: 切 / 1 / 1.5 / 2 / 3 は押した方に、欄には好きな比率を打つ
   $('#eo-rr').addEventListener('click', (ev) => {
     const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-rr]');
@@ -2632,6 +2688,8 @@ function setupEasyOrder() {
   $('#eo-send').addEventListener('click', eoSend);
   for (const p of panes)
     p.overlay.onPreviewEdit = (field, price, live) => {
+      // T/P を置かないときは、T/P の線は無いので動かせない
+      if (field === 'tp' && e().noTp) return;
       e()[field] = roundPrice(price);
       if (field === 'tp') eoRatioFromTp();
       // 動かしている途中は、線と EasyOrder の数値だけを描き直す（軽くするため）。離したら全部
@@ -3751,6 +3809,16 @@ function setupControls() {
   }
   showTool(null);
   $('#magnet-btn').addEventListener('click', () => setMagnet(!magnetOn));
+  updateRciMonitor = setupRciMonitor(
+    $('#chart-area'),
+    $('#rci-monitor-btn'),
+    () => rciMonitorCfg,
+    (c) => {
+      rciMonitorCfg = c;
+      void saveAppSettings({ rciMonitor: c });
+    },
+    rciDirections,
+  );
   setupQuickNotes(
     $('#quick-notes-btn'),
     () => notebook,
@@ -4664,6 +4732,7 @@ async function start() {
   lineAlert = !!settings.lineAlert;
   statsHours = settings.statsHours ?? ALL_HOURS;
   rciZoneCfg = { ...DEFAULT_RCI_ZONE, ...settings.rciZone };
+  rciMonitorCfg = { ...DEFAULT_RCI_MONITOR, ...settings.rciMonitor };
   $<HTMLInputElement>('#trade-rr').checked = tradeRR;
   for (const p of panes) p.applyCountdownStyle();
   palette = settings.palette ?? DEFAULT_PALETTE;

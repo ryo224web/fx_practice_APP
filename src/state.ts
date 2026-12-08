@@ -48,6 +48,8 @@ export interface EasyOrderState {
   rr?: number | null;
   /** 欄を置いた場所（チャートの欄の左上からの px）。無ければ左上 */
   pos?: { x: number; y: number };
+  /** T/P を置かない（T/P なしで注文する手法を試すとき。2026-12-04） */
+  noTp?: boolean;
 }
 
 /** 読み込んだ MT4 の取引履歴 */

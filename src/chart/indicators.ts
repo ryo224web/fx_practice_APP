@@ -359,6 +359,12 @@ export class IndicatorLayer {
     // （1 本戻るたびに動かすと、そのあとの描き直しも毎回全部渡し直すことになる）
     if (this.from < input.offset || input.k < this.from || input.k - this.from < WINDOW / 2) this.from = Math.max(input.offset, Math.min(this.from, Math.max(0, input.k - WINDOW)));
     if (input.k < this.from) this.from = Math.max(input.offset, input.k - WINDOW);
+    // 進み続けると描き始めが後ろに残り、線の点と ZigZag の計算が伸び続けて、再生がだんだん重くなった（読み直すと戻った。2026-12-04）。
+    // 進んで WINDOW の 2 倍より離れたら、描き始めを今の足の WINDOW 本前へ動かす（そのとき 1 回だけ全部渡し直す）。
+    // 動かすのは今の足が進んで離れたときだけ。左へ動かして描き始めを前へ広げたとき（過去の取引を見る・左へスクロール）は動かさない
+    // （広げるたびに戻して、過去の取引を見ている M1 で線が描かれなかった。2026-12-04）
+    const sameKey = this.shown.key === input.key && this.shown.from === this.from;
+    if (sameKey && input.k > this.shown.k && this.shown.k - this.from <= WINDOW * 2 && input.k - this.from > WINDOW * 2) this.from = Math.max(input.offset, input.k - WINDOW);
     const { k } = input;
     // 戻るとき（k が前より小さい）も全部渡し直す（部品の pop で後ろの点を外すと、線が 10 本で 0.1 秒かかり、渡し直す 0.04 秒より遅かった）
     const full = this.shown.key !== input.key || this.shown.from !== this.from || k < this.shown.k;

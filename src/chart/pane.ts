@@ -554,7 +554,9 @@ export class ChartPane {
       !reset && this.shown.tf === this.tf && this.shown.version === version && k >= this.shown.k && this.shown.extraT === extraT && (extraT === null || (k === this.shown.k && cursor === this.shown.cursor));
     // 戻るとき（1 本・1 分戻る）は、後ろの足を外して今の足を描き直すだけにする（全部渡し直すと M1 では 1 回 0.1 秒かかり、続けて戻るとカクカクした）
     const back = sameData && k < this.shown.k && this.shown.start >= 0 && this.shown.start <= k;
-    if ((same || back) && this.shown.start >= 0 && start !== this.shown.start && this.shown.start <= k) start = this.shown.start;
+    // 再生中は始まりを動かさないが、渡した足が上限より 5000 本以上多くなったら動かす（足が増え続けて、再生がだんだん重くなった。2026-12-04）
+    const keepStart = this.shown.start >= 0 && start !== this.shown.start && this.shown.start <= k && k - this.shown.start <= CHART_MAX_BARS + this.extraBars + 5000;
+    if ((same || back) && keepStart) start = this.shown.start;
     this.mapper.offset = start;
     if (back) {
       this.series.pop(this.shown.k - k + 1);
