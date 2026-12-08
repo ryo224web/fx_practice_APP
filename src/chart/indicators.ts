@@ -232,7 +232,8 @@ export class IndicatorLayer {
   private rciCache = new Map<number, Float64Array>();
   private macdCache = new Map<string, MacdArrays>();
   /** 時間足ごとの計算済みの値（時間足を行き来しても計算し直さない。データが変わると key が変わる） */
-  private saved = new Map<string, { ma: Map<string, Float64Array>; rci: Map<number, Float64Array>; macd: Map<string, MacdArrays> }>();
+  /** 時間足ごとの計算済みの値。closes はそれを計算した終値の配列（新しい足が後ろに足されたかを見る） */
+  private saved = new Map<string, { ma: Map<string, Float64Array>; rci: Map<number, Float64Array>; macd: Map<string, MacdArrays>; closes: ArrayLike<number> }>();
   private shown = { key: '', k: -1, from: -1 };
   private from = 0;
   private last: IndicatorInput | null = null;
@@ -345,7 +346,7 @@ export class IndicatorLayer {
       this.cacheKey = input.key;
       let c = this.saved.get(input.key);
       if (!c) {
-        c = { ma: new Map(), rci: new Map(), macd: new Map() };
+        c = { ma: new Map(), rci: new Map(), macd: new Map(), closes: input.closes };
         this.saved.set(input.key, c);
         // 持っておくのは最近の数個だけ
         while (this.saved.size > 6) this.saved.delete(this.saved.keys().next().value!);
@@ -354,6 +355,20 @@ export class IndicatorLayer {
       this.rciCache = c.rci;
       this.macdCache = c.macd;
       this.from = Math.max(0, input.k - WINDOW);
+    }
+    // 同じデータに新しい足が後ろに足されただけ（終値の配列が作り直されて長くなった。2026-12-08）。終わった足の値はそのまま使うが、
+    // 前の最後の足（長い時間足ではできかけだった）は変わりうるので、そこから先は計算し直す。移動平均・MACD は配列ごと作り直す（速い）
+    const c = this.saved.get(input.key);
+    if (c && c.closes !== input.closes) {
+      const keep = Math.max(0, Math.min(c.closes.length, input.closes.length) - 1);
+      c.ma.clear();
+      c.macd.clear();
+      for (const [p, arr] of c.rci) {
+        const next = new Float64Array(input.closes.length).fill(NaN);
+        next.set(arr.subarray(0, Math.min(keep, arr.length)));
+        c.rci.set(p, next);
+      }
+      c.closes = input.closes;
     }
     // 描き始めは、今の足まで WINDOW 本の所から。少し戻っただけ（半分以上残っている）なら動かさない
     // （1 本戻るたびに動かすと、そのあとの描き直しも毎回全部渡し直すことになる）

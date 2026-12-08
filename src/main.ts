@@ -133,6 +133,8 @@ let liveBar: Bar | null = null;
 /** liveBar の銘柄（銘柄を切り替えた直後に、前の銘柄の足を出さないように） */
 let liveBarSym = '';
 let dataVersion = 0;
+/** まとめた足（getAgg）を作り直す版。dataVersion が変わったときと、新しい足を後ろに足しただけのとき（dataAppended）に上がる */
+let aggVersion = 0;
 const aggCache = new Map<
   Timeframe,
   { agg: Aggregated; times: number[]; closes: Float64Array; chartTimes: Time[]; version: number }
@@ -296,13 +298,24 @@ async function syncUsd() {
 /** 読み込んだ範囲が変わった・表示時刻を変えたときに呼ぶ */
 function dataChanged() {
   dataVersion++;
+  aggVersion++;
   aggCache.clear();
   if (state.cursor) cursor = Math.max(0, md.indexAtOrBefore(state.cursor));
 }
 
+/**
+ * MT4 から新しい足が後ろに足されただけのとき（持っている足の添字は変わらない）。まとめた足は作り直すが、
+ * チャートは描き直さない（dataVersion は上げない）。1 分ごとに足が届くたびに全部描き直していて、検証中に
+ * 画面が一瞬止まり、拡大率や見ている場所が変わって「勝手に読み直した」ように見えた（2026-12-08）
+ */
+function dataAppended() {
+  aggVersion++;
+  aggCache.clear();
+}
+
 function getAgg(tf: Timeframe) {
   let c = aggCache.get(tf);
-  if (!c || c.version !== dataVersion) {
+  if (!c || c.version !== aggVersion) {
     const agg = peek ? aggregateWithIndex(peek.bid, tf, rule) : withHistory(aggregateWithIndex(md.bid, tf, rule), tf);
     // チャート用の形（CandlestickData）は描く分だけその都度作る（全部の足の分を持つとメモリを食うため）
     c = {
@@ -310,7 +323,7 @@ function getAgg(tf: Timeframe) {
       times: agg.bars.map((b) => b.t),
       closes: Float64Array.from(agg.bars, (b) => b.c),
       chartTimes: agg.bars.map((b) => (toDisplay(b.t, state.zone, rule) / 1000) as UTCTimestamp),
-      version: dataVersion,
+      version: aggVersion,
     };
     aggCache.set(tf, c);
   }
@@ -4983,7 +4996,7 @@ async function pollBars() {
     const added = await md.appendLatest(m.symbols[md.symbol]?.months ?? []);
     if (usd && m.symbols.usdjpy) await usd.appendLatest(m.symbols.usdjpy.months);
     if (added > 0 && md === mdNow) {
-      dataChanged();
+      dataAppended();
       renderChart(false, true);
       refresh();
       // ライブなら、届いた足まで進む
