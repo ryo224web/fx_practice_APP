@@ -4865,6 +4865,7 @@ function watchOtherDevices() {
         }
         // 閉じる前の保存（beforeunload）で、古い状態を書きに行かない
         leaving = true;
+        navigator.sendBeacon?.('/api/reload-reason', `別の機器（iPad など）でこのプロジェクトが後から保存された（${currentMeta().name}）`);
         location.reload();
       }
     } finally {

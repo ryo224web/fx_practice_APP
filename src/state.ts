@@ -370,6 +370,11 @@ let pending: AppState | null = null;
 let localTimer: ReturnType<typeof setTimeout> | undefined;
 let remoteTimer: ReturnType<typeof setTimeout> | undefined;
 let remoteSaving: Promise<void> = Promise.resolve();
+/**
+ * この画面がファイルへ送った版（updated）。返事が届く前・届かなかった（途中で切れた）自分の保存を、
+ * 「別の機器で保存された」と取り違えて読み直さないように覚えておく（最近の 50 個。2026-12-08）
+ */
+const sentVersions: number[] = [];
 
 function writeLocalNow() {
   clearTimeout(localTimer);
@@ -400,6 +405,8 @@ function writeRemoteNow(): Promise<void> {
   if (!remote || !pending || conflicted) return remoteSaving;
   const meta = currentMeta();
   const value = { name: meta.name, state: pending, updated: meta.updated };
+  sentVersions.push(value.updated);
+  if (sentVersions.length > 50) sentVersions.shift();
   remoteSaving = remoteSaving.then(() =>
     conflicted
       ? undefined
@@ -434,7 +441,10 @@ export async function remoteChanged(): Promise<boolean> {
   try {
     const { updated } = (await (await api(`/${index.current}/updated`)).json()) as { updated: number };
     // 版の無い古いファイルは比べない（ずっと「違う」になって読み直し続けないように）
-    return typeof updated === 'number' && updated !== remoteBase;
+    if (typeof updated !== 'number') return false;
+    // 見に行っている間に始まった自分の保存が終わるのを待ってから比べる
+    await remoteSaving;
+    return updated !== remoteBase && !sentVersions.includes(updated);
   } catch {
     return false;
   }
