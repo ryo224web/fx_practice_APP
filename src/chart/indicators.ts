@@ -123,6 +123,8 @@ export const DEFAULT_INDICATORS: IndicatorConfig = {
     { enabled: true, period: 20, type: 'sma', color: '#4493f8' },
     { enabled: true, period: 100, type: 'sma', color: '#a371f7' },
     { enabled: true, period: 200, type: 'sma', color: '#f85149' },
+    // 5 本目（2026-12-13 に足した）。初めは出さない
+    { enabled: false, period: 50, type: 'sma', color: '#3fb950' },
   ],
   rci: [
     { enabled: true, lines: rciLines([9, 26, 52, 78]) },
@@ -143,7 +145,10 @@ export function normalizeIndicators(cfg: IndicatorConfig | (Omit<IndicatorConfig
   // 止まりの初期値は 12 本で始め、同じ日（2026-11-05）に 10 本へ変えた。12 は前の初期値がそのまま保存されたものなので 10 にする
   if (zigzag.stallBars === 12) zigzag.stallBars = 10;
   const macdCfg = { ...DEFAULT_MACD, ...(cfg as IndicatorConfig).macd };
-  return { ma: cfg.ma, rci: rci.slice(0, RCI_PANES), zigzag, macd: macdCfg };
+  // 移動平均の本数が足りなければ（以前の保存は 4 本）、足りない分を初めの値（出さない）で足す
+  const ma = cfg.ma.slice();
+  for (let i = ma.length; i < DEFAULT_INDICATORS.ma.length; i++) ma.push({ ...DEFAULT_INDICATORS.ma[i], enabled: false });
+  return { ma, rci: rci.slice(0, RCI_PANES), zigzag, macd: macdCfg };
 }
 
 /** 線の太さ（1〜4。チャートの部品が受け付ける形にする） */
