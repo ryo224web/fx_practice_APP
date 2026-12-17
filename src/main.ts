@@ -1097,6 +1097,24 @@ function shownAccount(): Account {
   return mt4Mode() ? mt4Account() : account;
 }
 
+/** ターミナルをたたんでいるか（この機器の localStorage に覚える） */
+let termCollapsed = false;
+const TERM_COLLAPSED_KEY = 'fxp.terminalCollapsed';
+function setTermCollapsed(on: boolean, render = true) {
+  termCollapsed = on;
+  $('#terminal').classList.toggle('collapsed', on);
+  const b = $('#term-toggle');
+  b.textContent = on ? '▴' : '▾';
+  b.title = on ? 'ターミナルを開く（Ctrl+T）' : 'ターミナルをたたむ（Ctrl+T。チャートを大きく見るため）';
+  try {
+    localStorage.setItem(TERM_COLLAPSED_KEY, on ? '1' : '0');
+  } catch {
+    /* 覚えられなくても、今の画面では効いている */
+  }
+  // 開いたときは中身を出し直す（たたんでいる間は描かなくてよいように）
+  if (!on && render) renderTerminal(true);
+}
+
 function renderTerminal(force = false) {
   const now = performance.now();
   if (!force && playing && now - lastTerminalRender < 200) return;
@@ -1104,7 +1122,7 @@ function renderTerminal(force = false) {
   const scroll = termBody.scrollTop;
   const ctx = { account: shownAccount(), readOnly: mt4Mode(), historySort: state.historySort, feed, index: cursor, digits: md.digits, time: (t: number) => formatTime(t, state.zone, rule) };
   const tab = state.terminalTab as TerminalTab;
-  document.querySelectorAll<HTMLButtonElement>('#terminal-tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
+  document.querySelectorAll<HTMLButtonElement>('#terminal-tabs button[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
   if (tab === 'memo') {
     // 書いている途中で作り直すと入力が消えるので、一度だけ作る
     if (!termBody.querySelector('#memo')) {
@@ -1136,7 +1154,7 @@ function renderTerminal(force = false) {
   }
   termBody.scrollTop = scroll;
   markPickedRow();
-  document.querySelectorAll<HTMLButtonElement>('#terminal-tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
+  document.querySelectorAll<HTMLButtonElement>('#terminal-tabs button[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
 }
 
 // ---------------- 成績 ----------------
@@ -3972,8 +3990,10 @@ function setupControls() {
   $('#jump-btn').addEventListener('click', jump);
   $('#jump').addEventListener('keydown', (e) => e.key === 'Enter' && jump());
 
-  document.querySelectorAll<HTMLButtonElement>('#terminal-tabs button').forEach((b) =>
+  document.querySelectorAll<HTMLButtonElement>('#terminal-tabs button[data-tab]').forEach((b) =>
     b.addEventListener('click', () => {
+      // たたんでいるときにタブを押したら開く
+      if (termCollapsed) setTermCollapsed(false);
       state.terminalTab = b.dataset.tab!;
       renderTerminal(true);
       save();
@@ -4259,11 +4279,23 @@ function setupControls() {
   })();
   const applyTermHeight = () => (term.style.height = `${Math.max(60, Math.min(termMax(), termHeight))}px`);
   applyTermHeight();
+  // たたむ・開く（チャートを大きく見るため。2026-12-17）。これもこの機器ごとに覚える
+  try {
+    termCollapsed = localStorage.getItem(TERM_COLLAPSED_KEY) === '1';
+  } catch {
+    /* 覚えていなければ開いておく */
+  }
+  setTermCollapsed(termCollapsed, false);
+  $('#term-toggle').addEventListener('click', () => setTermCollapsed(!termCollapsed));
   window.addEventListener('resize', applyTermHeight);
   // マウスでも指でも動かせるように pointer で受ける（iPad の Safari は、mousedown のままだとドラッグを画面のスクロールに取られた）
   const splitter = $('#splitter');
+  // 境目のダブルクリックでもたたむ・開く
+  splitter.addEventListener('dblclick', () => setTermCollapsed(!termCollapsed));
   splitter.addEventListener('pointerdown', (e) => {
     e.preventDefault();
+    // たたんでいるときに境目をつかんだら、開いてから高さを変える
+    if (termCollapsed) setTermCollapsed(false);
     splitter.setPointerCapture(e.pointerId);
     const move = (ev: PointerEvent) => {
       termHeight = Math.max(60, Math.min(termMax(), window.innerHeight - ev.clientY - 5));
@@ -4457,6 +4489,8 @@ function runCommand(id: string) {
       return scrollToNow();
     case 'crosshair':
       return setCrosshair(!crosshairOn);
+    case 'terminal':
+      return setTermCollapsed(!termCollapsed);
     case 'magnet':
       return setMagnet(!magnetOn);
     case 'shots':

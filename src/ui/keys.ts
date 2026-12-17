@@ -47,6 +47,7 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { id: 'shots', label: 'スクショ（H1・M15・M5・M1 の 4 枚）', group: 'チャート' },
   { id: 'newOrder', label: '新規注文', group: '注文' },
   { id: 'easyOrder', label: 'EasyOrder を開く・閉じる', group: '注文' },
+  { id: 'terminal', label: 'ターミナルをたたむ・開く', group: 'チャート' },
 ];
 
 /** 初期の割り当て（1 つの働きに 2 つまで） */
@@ -73,6 +74,7 @@ export const DEFAULT_KEYMAP: Record<string, string[]> = {
   easyOrder: ['KeyO'],
   reviewPrev: [','],
   reviewNext: ['.'],
+  terminal: ['Ctrl+KeyT'],
 };
 
 /** 割り当てられないキー（決まった働きがある） */

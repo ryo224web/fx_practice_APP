@@ -607,6 +607,22 @@ td.sell {
   padding: 2px 12px;
 }
 
+/* ほかの再生のボタンと同じ大きさにそろえ、記号だけ少し大きく */
+#replay #term-toggle {
+  min-width: 32px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* たたんだときはタブの並びだけ残す（タブか ▴ を押すと開く） */
+#terminal.collapsed {
+  height: auto !important;
+  min-height: 0;
+}
+#terminal.collapsed #terminal-body {
+  display: none;
+}
+
 #terminal table {
   width: 100%;
   border-collapse: collapse;
