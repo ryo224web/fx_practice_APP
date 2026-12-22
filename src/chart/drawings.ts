@@ -447,6 +447,8 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
       true,
     );
     window.addEventListener('mousemove', (e) => this.onMove(e));
+    window.addEventListener('keydown', (e) => e.key === 'Shift' && this.onShift(true));
+    window.addEventListener('keyup', (e) => e.key === 'Shift' && this.onShift(false));
     // テキストにマウスを乗せている間は、描いた日付を出す
     el.addEventListener('mousemove', (e) => this.onHover(e));
     el.addEventListener('mouseleave', () => {
@@ -1277,6 +1279,17 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
 
   /** マグネット（ツールバーの 🧲）。点を置く・動かすとき、近くの足の始値・高値・安値・終値に吸い付ける */
   magnet = false;
+  /** Shift を押している間は、マグネットを一時的に切る（離すとまた吸い付く） */
+  private magnetOff = false;
+  /** 最後のマウスの位置。Shift を押した・離したとき、マウスを動かさなくてもすぐ置き直すため */
+  private lastMove: MouseEvent | null = null;
+
+  /** 図形を置いている・動かしている途中に Shift を押した・離した */
+  private onShift(shiftKey: boolean) {
+    if (!this.magnet || shiftKey === this.magnetOff || !this.lastMove || !(this.drag || this.placing || this.polyId)) return;
+    const { clientX, clientY } = this.lastMove;
+    this.onMove(new MouseEvent('mousemove', { clientX, clientY, shiftKey }));
+  }
 
   /**
    * マウスの近く（左右・上下とも MAGNET px 以内）にある足の始値・高値・安値・終値のうち、一番近いものに吸い付けた位置。
@@ -1284,7 +1297,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
    * マウスの真下の 1 本だけを見ると、水平線のように横の位置を気にせず置くときに吸い付かないため、左右の足も見る
    */
   private snap(m: { px: Px; l: number; p: number }): { px: Px; l: number; p: number } {
-    if (!this.magnet || !this.series || !this.chart) return m;
+    if (!this.magnet || this.magnetOff || !this.series || !this.chart) return m;
     const spacing = this.chart.timeScale().options().barSpacing;
     const reach = Math.max(0, Math.ceil(MAGNET / Math.max(1, spacing)));
     const center = Math.round(m.l);
@@ -1421,6 +1434,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
   // ---- マウス操作 ----
   private onDown(e: MouseEvent) {
     if (e.button !== 0) return;
+    this.magnetOff = e.shiftKey;
     const m = this.mouse(e);
     if (!m) return;
 
@@ -1572,6 +1586,8 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
   }
 
   private onMove(e: MouseEvent) {
+    this.lastMove = e;
+    this.magnetOff = e.shiftKey;
     const id = this.drag?.id ?? this.placing ?? this.polyId;
     if (!id) return;
     // テキストのつまみは、ローソク足の欄の外（RCI の欄など）まで引っぱっても動かし続ける
