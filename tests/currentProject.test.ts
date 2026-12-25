@@ -10,8 +10,8 @@ function device() {
   const store = new Map<string, string>();
   return {
     getItem: (k: string) => store.get(k) ?? null,
-    setItem: (k: string, v: string) => void store.set(k, v),
-    removeItem: (k: string) => void store.delete(k),
+    setItem: (k: string, v: string): void => void store.set(k, v),
+    removeItem: (k: string): void => void store.delete(k),
   };
 }
 
@@ -62,4 +62,50 @@ test('開いていたプロジェクトが別の機器で消されていたら�
   ids = ['a', 'b'];
   shared = { current: 'b', order: ids };
   expect((await open(mini)).currentMeta().id).toBe('b');
+});
+
+/** 容量に上限のあるブラウザの控え（本物は 5MB。あふれると setItem が失敗する） */
+function smallDevice(limit: number) {
+  const store = new Map<string, string>();
+  return {
+    store,
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      let n = k.length + v.length;
+      for (const [key, val] of store) if (key !== k) n += key.length + val.length;
+      if (n > limit) throw new Error('QuotaExceededError');
+      store.set(k, v);
+    },
+    removeItem: (k: string): void => void store.delete(k),
+  };
+}
+const KEY = 'fx-practice-project-';
+
+test('控えが満杯でも、切り替えたプロジェクトが開く（届いている控えだけ片付ける）', async () => {
+  const d = smallDevice(2000);
+  await (await open(d)).switchProject('a');
+  // b はファイルに届いている古い控え、c はまだファイルに届いていない控え
+  d.setItem(KEY + 'b', JSON.stringify({ updated: 1, state: null }));
+  d.setItem(KEY + 'c', JSON.stringify({ updated: 99, state: null }));
+  const s = await open(d);
+  const used = [...d.store].reduce((n, [k, v]) => n + k.length + v.length, 0);
+  d.setItem('pad', 'x'.repeat(2000 - used - 3));
+  // 名前の長いプロジェクトへ切り替えると、一覧が大きくなって入らない
+  const c = s.listProjects().find((p) => p.id === 'c')!;
+  c.name = 'cccccccccccccccc';
+  await s.switchProject('c');
+  expect((await open(d)).currentMeta().id).toBe('c');
+  expect(d.store.has(KEY + 'b')).toBe(false);
+  expect(d.store.has(KEY + 'c')).toBe(true);
+});
+
+test('片付けても控えに書けなければ、古い記録に戻らず、切り替えた先が開く', async () => {
+  const d = smallDevice(1e6);
+  await (await open(d)).switchProject('a');
+  const s = await open(d);
+  d.setItem = () => {
+    throw new Error('QuotaExceededError');
+  };
+  await s.switchProject('b');
+  expect((await open(d)).currentMeta().id).toBe('b');
 });

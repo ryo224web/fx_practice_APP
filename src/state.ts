@@ -187,12 +187,39 @@ function read<T>(key: string): T | null {
 }
 
 function write(key: string, value: unknown): boolean {
+  const text = JSON.stringify(value);
+  if (put(key, text)) return true;
+  // 容量超過（5MB まで）。ほかのプロジェクトの控えのうち、もうファイルに届いているものを片付けてから書き直す
+  dropSavedCopies(key);
+  if (put(key, text)) return true;
+  // それでも一覧を書けなければ、古い一覧は残さない（残すと、切り替えても前のプロジェクトが開く）。次は共通の一覧の current を使う
+  if (key === INDEX_KEY && remote) localStorage.removeItem(key);
+  return false;
+}
+
+function put(key: string, text: string): boolean {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    localStorage.setItem(key, text);
     return true;
   } catch {
-    // 容量超過など。ファイルの方には保存される
     return false;
+  }
+}
+
+/** 開いたときの、保存先のファイルの版（updated） */
+const fileVersions = new Map<string, number>();
+
+/**
+ * ほかのプロジェクトの控えを消す。ファイルの方が新しいか同じもの（開いてもファイルを使うので要らない控え）だけで、まだ届いていない控えは残す。
+ * 2026-12-25 に、控えが 5MB の上限に当たって「どれを開いているか」を書けず、どれに切り替えても同じプロジェクトが開いた
+ */
+function dropSavedCopies(except: string) {
+  if (!remote) return;
+  for (const [id, updated] of fileVersions) {
+    const key = projectKey(id);
+    if (key === except || id === index.current) continue;
+    const copy = readLocal(id);
+    if (copy && copy.updated <= updated) localStorage.removeItem(key);
   }
 }
 
@@ -300,6 +327,8 @@ export async function initStore(): Promise<{ remote: boolean; dir: string; locke
     // プロジェクトが 1 つも無いのに「初めて」でなければ、何かがおかしい（読めていない）。ブラウザの中のものを書き出さない
     if (data.projects.length === 0 && !data.fresh) throw new StoreUnreadableError('保存先にプロジェクトが 1 つも見つかりません（読めていないかもしれません）');
     remote = true;
+    fileVersions.clear();
+    for (const p of data.projects) if (typeof p.updated === 'number') fileVersions.set(p.id, p.updated);
     if (data.projects.length === 0) {
       for (const p of local.list) {
         const copy = readLocal(p.id);
