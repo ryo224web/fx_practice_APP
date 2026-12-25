@@ -4,7 +4,7 @@
 import { bridgeTouchToMouse } from './touchMouse';
 import { CandlestickSeries, CrosshairMode, createChart, type CandlestickData, type IChartApi, type ISeriesApi, type Time } from 'lightweight-charts';
 import { mergeBars, periodStartUtc, TIMEFRAMES, type Aggregated, type Bar, type Timeframe } from '../core/candles';
-import { DrawingManager, hasRay, LINE_KINDS, lineDash, rayOn, TEXT_SIZES, type LineKind } from './drawings';
+import { DrawingManager, hasRay, LINE_KINDS, LOCKED_NOTICE, lineDash, priceFields, rayOn, TEXT_SIZES, type LineKind } from './drawings';
 
 const escAttr = (s: string) => s.replace(/[&"<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[c]!);
 import { IndicatorLayer, type IndicatorConfig } from './indicators';
@@ -264,7 +264,16 @@ export class ChartPane {
     // 欄を押しても、図形の選択が外れたりチャートが動いたりしないように。左端のつまみをつかむと欄を動かせる
     this.styleBar.addEventListener('mousedown', (e) => {
       e.stopPropagation();
+      // 価格を打つ欄は、ふつうにカーソルを置けるように
+      const price = (e.target as HTMLElement).closest<HTMLInputElement>('.prices input');
+      if (price === document.activeElement && price) return;
       e.preventDefault();
+      if (price) {
+        // 1 回のクリックで全部選ぶ（Safari の部品は、離したときに選んだのを外して、数字の途中に打ち込まれる）
+        price.focus();
+        price.select();
+        return;
+      }
       if (!(e.target as HTMLElement).closest('.grip')) return;
       const area = el.getBoundingClientRect();
       const start = this.styleBar.getBoundingClientRect();
@@ -345,6 +354,31 @@ export class ChartPane {
       this.styleBarKey = '';
       this.renderStyleBar();
     });
+    // 価格の欄: Enter・Tab で決定、Esc か欄の外を押すとやめる（元の値に戻す）
+    this.styleBar.addEventListener('keydown', (e) => {
+      const input = (e.target as HTMLElement).closest<HTMLInputElement>('.prices input');
+      if (!input) return;
+      // ショートカット（Space で再生など）に渡さない
+      e.stopPropagation();
+      if (e.isComposing || e.keyCode === 229) return;
+      const d = this.drawings.selected();
+      // ロック中も欄にカーソルは入る（入らないと、打った数字がショートカットになる）。打とうとしたら知らせる
+      if (d?.locked && !e.metaKey && (e.key.length === 1 || e.key === 'Backspace')) return this.drawings.onNotice(LOCKED_NOTICE);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        input.blur();
+      } else if (d && (e.key === 'Enter' || e.key === 'Tab')) {
+        if (!this.drawings.setPriceText(d, Number(input.dataset.k), input.value)) {
+          e.preventDefault();
+          input.select();
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          input.blur();
+        }
+      }
+    });
+    this.styleBar.addEventListener('focusin', (e) => (e.target as HTMLElement).closest<HTMLInputElement>('.prices input')?.select());
+    this.styleBar.addEventListener('focusout', () => setTimeout(() => this.syncPriceInputs()));
     this.drawings.onRefresh = () => this.renderStyleBar();
     this.indicators = new IndicatorLayer(this.chart);
     this.indicators.setConfig(indicators);
@@ -1000,7 +1034,7 @@ export class ChartPane {
     const st = d?.style ?? 'solid';
     const palette = this.host.palette();
     const key = d ? `${d.id}:${w}:${st}:${rayOn(d)}:${d.custom ?? ''}:${!!d.locked}:${!!d.callout}:${!!d.alert}:${palette.join()}` : '';
-    if (key === this.styleBarKey) return;
+    if (key === this.styleBarKey) return this.syncPriceInputs();
     this.styleBarKey = key;
     this.styleBar.hidden = !d;
     if (!d) return;
@@ -1008,6 +1042,13 @@ export class ChartPane {
     const isText = d.kind === 'text';
     // トレード済みの印は、丸 4 つが印の大きさで、線の種類は無い
     const isStamp = d.kind === 'stamp';
+    // 価格を数値で決める欄（水平線は 1 つを並びの中に、リスクリワードは 3 つを下の段に）
+    const fields = priceFields(d.kind);
+    const prices = fields.length
+      ? `<div class="prices ${fields.length > 1 ? 'below' : ''}">${fields
+          .map((f) => `<label>${f.name}<input type="text" inputmode="decimal" data-k="${f.k}" ${d.locked ? 'readonly' : ''} title="${d.locked ? 'ロック中は変えられない' : '数値で決める（Enter で決定・Esc でやめる）'}" /></label>`)
+          .join('')}</div>`
+      : '';
     this.styleBar.innerHTML =
       '<b class="grip" title="つかんで欄を動かす">⋮⋮</b>' +
       [1, 2, 3, 4]
@@ -1036,8 +1077,21 @@ export class ChartPane {
       (d.kind === 'hline'
         ? `<i></i><button type="button" data-alert="1" class="${d.alert ? 'on' : ''}" title="${d.alert ? 'アラート（ライブで価格がこの線に届いたら鳴らして、線ごと消す）。押すとふつうの水平線に戻す' : 'アラートにする（右端の白い点線になる。ライブで価格が届いたら、音・画面・Mac の通知で知らせて線ごと消す）'}">🔔</button>`
         : '') +
-      `<i></i><button type="button" data-lock="1" class="${d.locked ? 'on' : ''}" title="${d.locked ? 'ロック中（動かせない・消せない）。押すと外す' : 'ロックする（動かせない・消せないようにする）'}">${d.locked ? '🔒' : '🔓'}</button>`;
+      `<i></i><button type="button" data-lock="1" class="${d.locked ? 'on' : ''}" title="${d.locked ? 'ロック中（動かせない・消せない）。押すと外す' : 'ロックする（動かせない・消せないようにする）'}">${d.locked ? '🔒' : '🔓'}</button>` +
+      (prices && fields.length === 1 ? '<i></i>' : '') +
+      prices;
+    this.syncPriceInputs();
     this.placeStyleBar(this.host.styleBarPos());
+  }
+
+  /** 価格の欄を今の図形の値にする（打っている途中の欄はそのまま） */
+  private syncPriceInputs() {
+    const d = this.drawings.selected();
+    if (!d) return;
+    for (const input of this.styleBar.querySelectorAll<HTMLInputElement>('.prices input')) {
+      const pt = d.points[Number(input.dataset.k)];
+      if (pt && input !== document.activeElement) input.value = pt.p.toFixed(this.drawings.digits);
+    }
   }
 
   /** 欄を置く（チャートの右端・上端からの距離。決めていなければ価格の目盛りの手前の右上）。チャートからはみ出さないようにする */

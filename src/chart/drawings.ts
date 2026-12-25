@@ -337,6 +337,39 @@ export function connectedLines(list: readonly Drawing[], id: string): Drawing[] 
   return out;
 }
 
+export const LOCKED_NOTICE = 'ロック中なので変えられません（🔒 を押すと外れます）';
+
+/** 打った価格を読む（全角・桁区切りのカンマも読む）。読めない・0 以下なら null */
+export function parsePrice(text: string, digits: number): number | null {
+  const v = text.normalize('NFKC').replace(/[,\s]/g, '');
+  if (!/^\d*\.?\d*$/.test(v)) return null;
+  const n = Number(Number(v).toFixed(digits));
+  return n > 0 ? n : null;
+}
+
+/** 数値で決められる点の名前（番号は points の番号）。無い図形は空 */
+export function priceFields(kind: DrawingKind): { k: number; name: string }[] {
+  if (kind === 'hline') return [{ k: 0, name: '価格' }];
+  if (!isRR(kind)) return [];
+  return [
+    { k: 0, name: '建値' },
+    { k: 1, name: '利確' },
+    { k: 2, name: '損切' },
+  ];
+}
+
+/** 図形の k 番目の点を、この価格にしてよいか。だめなら理由（リスクリワードの利確・損切が、建値の反対側に来るとき） */
+export function priceProblem(d: Drawing, k: number, price: number): string | null {
+  if (!isRR(d.kind)) return null;
+  const p = d.points.map((pt, i) => (i === k ? price : pt.p));
+  const buy = d.kind === 'rrbuy';
+  const side = buy ? '買い' : '売り';
+  // 変えた点に関わる組だけを見る
+  if (k !== 2 && !(buy ? p[1] > p[0] : p[1] < p[0])) return `${side}なので、利確は建値より${buy ? '上' : '下'}の価格にしてください`;
+  if (k !== 1 && !(buy ? p[2] < p[0] : p[2] > p[0])) return `${side}なので、損切は建値より${buy ? '下' : '上'}の価格にしてください`;
+  return null;
+}
+
 export class DrawingManager implements ISeriesPrimitive<Time> {
   drawings: Drawing[] = [];
   private mainId: string | null = null;
@@ -435,6 +468,9 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
       'mousedown',
       (e) => {
         if (inEditor(e)) return;
+        // 価格を打っている途中にチャートを押したら、打つのをやめる（図形の上の押しは既定の動きを止めるので、自分で外す）
+        const typing = document.activeElement;
+        if (typing instanceof HTMLInputElement && typing.closest('.draw-price-edit, .draw-style')) typing.blur();
         const now = performance.now();
         const double = e.button === 0 && now - lastDown.t < 450 && Math.hypot(e.clientX - lastDown.x, e.clientY - lastDown.y) < 8;
         lastDown = double || e.button !== 0 ? { t: 0, x: 0, y: 0 } : { t: now, x: e.clientX, y: e.clientY };
@@ -512,6 +548,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
       const x0 = Math.min(a.x, b.x);
       const x1 = Math.max(a.x, b.x);
       if (px.x >= x0 - HIT && px.x <= x1 + HIT && px.y >= Math.min(a.y, b.y, c.y) - HIT && px.y <= Math.max(a.y, b.y, c.y) + HIT) return d.id;
+      if (this.rrTagAt(d.id, px)) return d.id;
     }
     return null;
   }
@@ -570,6 +607,68 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
     return distToSegment(px, from, tip) <= OPEN_TAIL;
   }
 
+  /** 描いたリスクリワードの札の場所（ダブルクリックで数値を打つため）。k は点の番号 */
+  private rrTags = new Map<string, { k: number; x: number; y: number; w: number; h: number }[]>();
+
+  /** px が乗っている、その図形の札（後に描いたものが上） */
+  private rrTagAt(id: string, px: Px) {
+    return this.rrTags.get(id)?.findLast((r) => px.x >= r.x && px.x <= r.x + r.w && px.y >= r.y && px.y <= r.y + r.h) ?? null;
+  }
+
+  /** 知らせを出す（main.ts で決める） */
+  onNotice: (msg: string) => void = () => {};
+
+  /**
+   * 図形の k 番目の点の価格を、打った数値で決める（ほかの点は動かさない。マグネットも効かない）。
+   * 読めない・ロック中・建値の反対側なら、知らせを出して変えない
+   */
+  setPriceText(d: Drawing, k: number, text: string): boolean {
+    const price = parsePrice(text, this.digits);
+    const problem = d.locked ? LOCKED_NOTICE : price === null ? '価格を数字で入力してください' : priceProblem(d, k, price);
+    if (problem || price === null) {
+      this.onNotice(problem ?? '');
+      return false;
+    }
+    if (d.points[k].p !== price) {
+      d.points = d.points.map((pt, i) => (i === k ? { t: pt.t, p: price } : pt));
+      this.onChange();
+    }
+    this.refresh();
+    return true;
+  }
+
+  /** リスクリワードの札の所に、価格を打つ欄を出す。Enter で決まり、Esc か欄の外を押すとやめる */
+  private editPrice(d: Drawing, at: { k: number; x: number; y: number; w: number; h: number }) {
+    // ダブルクリックの 2 回目の押しで、つかんだままにしない
+    this.drag = null;
+    const box = document.createElement('input');
+    box.type = 'text';
+    box.inputMode = 'decimal';
+    box.className = 'draw-text-edit draw-price-edit';
+    box.value = d.points[at.k].p.toFixed(this.digits);
+    box.title = `${priceFields(d.kind)[at.k].name}の価格（Enter で決定・Esc でやめる）`;
+    this.el.append(box);
+    box.style.left = `${Math.max(2, at.x + at.w - box.offsetWidth)}px`;
+    box.style.top = `${at.y + at.h / 2 - box.offsetHeight / 2}px`;
+    box.focus();
+    box.select();
+    box.addEventListener('keydown', (e) => {
+      // ショートカット（Space で再生など）に渡さない
+      e.stopPropagation();
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (this.setPriceText(d, at.k, box.value)) box.blur();
+        else box.select();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        box.blur();
+      }
+    });
+    // ほかのアプリへ移っただけ（欄はまだ選ばれたまま）なら残す。消すと、戻って打った数字がショートカットになる
+    box.addEventListener('blur', () => document.activeElement !== box && box.remove());
+  }
+
   private onDouble(e: MouseEvent) {
     if (this.polyId) {
       this.finishPoly();
@@ -599,6 +698,15 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
       d.ray = !rayOn(d);
       this.onChange();
       this.refresh();
+    }
+    // リスクリワードの札は、その数値を打つ欄を開く（ロック中は下の「ロックを外す」。2026-12-25）
+    const tag = d && m && isRR(d.kind) ? this.rrTagAt(d.id, m.px) : null;
+    // 欄が開いたと思って打つと、数字がショートカット（時間足）になるので知らせる
+    if (d?.locked && tag) this.onNotice('ロックを外しました。もう一度ダブルクリックすると数値を打てます');
+    else if (d && tag) {
+      e.stopPropagation();
+      this.editPrice(d, tag);
+      return;
     }
     // ダブルクリックが空いている図形（水平線・垂直線・トレンドライン・長方形・リスクリワード）は、ロックを切り替える（2026-11-10）
     if (d && LOCK_ON_DOUBLE.has(d.kind)) {
@@ -1113,6 +1221,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
    * （同じ足で両方に届いたら、約定と同じく陽線は安値が先・陰線は高値が先とみなす）。まだ届いていなければ、最後の足での損益を出す
    */
   private drawRR(ctx: CanvasRenderingContext2D, d: Drawing, pts: Px[], sel: boolean, h: number, trade?: TradeBox) {
+    this.rrTags.delete(d.id);
     if (!this.series || !this.chart) return;
     const [a, b, c] = pts;
     const buy = d.kind === 'rrbuy';
@@ -1218,7 +1327,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
     const rr = risk > 0 ? reward / risk : 0;
     ctx.font = '600 11px system-ui, sans-serif';
     // 札は右端（足に重ならないように。四角の右端の内側に右をそろえる）
-    const tag = (text: string, x: number, y: number, bg: string) => {
+    const tag = (text: string, x: number, y: number, bg: string, k?: number) => {
       const tw = ctx.measureText(text).width;
       const bw = tw + 12;
       const bx = Math.max(2, x - bw - 4);
@@ -1229,6 +1338,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
       ctx.fillStyle = '#fff';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, bx + 6, y);
+      if (k !== undefined) this.rrTags.set(d.id, [...(this.rrTags.get(d.id) ?? []), { k, x: bx, y: y - 9, w: bw, h: 18 }]);
     };
     const fmt = (p: number) => p.toFixed(this.digits);
     if (trade) {
@@ -1264,8 +1374,8 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
     if (!sel && this.rrHoverId !== d.id) return;
     const mx = x1;
     const out = (y: number, away: number) => y + (away < y ? -14 : 14);
-    if (hasTp) tag(`利確 ${fmt(tp)}  +${pips(reward)} pips`, mx, out(b.y, a.y), `rgba(${RR_PROFIT}, 0.85)`);
-    if (hasSl) tag(`損切 ${fmt(sl)}  -${pips(risk)} pips`, mx, out(c.y, a.y), `rgba(${RR_LOSS}, 0.85)`);
+    if (hasTp) tag(`利確 ${fmt(tp)}  +${pips(reward)} pips`, mx, out(b.y, a.y), `rgba(${RR_PROFIT}, 0.85)`, 1);
+    if (hasSl) tag(`損切 ${fmt(sl)}  -${pips(risk)} pips`, mx, out(c.y, a.y), `rgba(${RR_LOSS}, 0.85)`, 2);
     let mid = `${buy ? '買い' : '売り'} ${fmt(entry)}${hasTp && hasSl ? `  RR ${rr.toFixed(2)}` : ''}`;
     if (closed) mid += `  → 決済 ${closePips >= 0 ? '+' : ''}${closePips.toFixed(1)} pips`;
     else if (result) mid += result.win ? '  → 利確' : '  → 損切';
@@ -1274,7 +1384,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
       mid += `  今 ${now >= 0 ? '+' : ''}${now.toFixed(1)} pips`;
     }
     const midBg = closed ? `rgba(${closePips >= 0 ? RR_PROFIT : RR_LOSS}, 0.85)` : result ? `rgba(${result.win ? RR_PROFIT : RR_LOSS}, 0.85)` : 'rgba(76, 82, 94, 0.9)';
-    tag(mid, mx, a.y, midBg);
+    tag(mid, mx, a.y, midBg, 0);
   }
 
   /** マグネット（ツールバーの 🧲）。点を置く・動かすとき、近くの足の始値・高値・安値・終値に吸い付ける */
@@ -1411,7 +1521,8 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
           const c = pts[2] as Px;
           const [x1, x2] = [Math.min(a.x, b.x), Math.max(a.x, b.x)];
           const [y1, y2] = [Math.min(b.y, c.y), Math.max(b.y, c.y)];
-          hit = px.x >= x1 - HIT && px.x <= x2 + HIT && px.y >= y1 - HIT && px.y <= y2 + HIT;
+          // 幅の狭い四角では札が左へはみ出すので、札の上でもつかめる
+          hit = (px.x >= x1 - HIT && px.x <= x2 + HIT && px.y >= y1 - HIT && px.y <= y2 + HIT) || this.rrTagAt(d.id, px) !== null;
           break;
         }
         case 'fibo': {

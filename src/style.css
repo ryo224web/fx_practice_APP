@@ -1334,6 +1334,39 @@ dialog .error {
   letter-spacing: -2px;
   user-select: none;
 }
+.pane .draw-style .prices {
+  display: flex;
+  gap: 8px;
+}
+/* リスクリワードの 3 つは、欄の下の段に */
+.pane .draw-style .prices.below {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel, #161b22);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.pane .draw-style .prices label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.pane .draw-style .prices input {
+  width: 78px;
+  height: 22px;
+  padding: 0 5px;
+  font-size: 12px;
+  text-align: right;
+}
+.pane .draw-style .prices input:read-only {
+  opacity: 0.5;
+}
 .pane .draw-style button.ray {
   font-weight: 600;
 }
@@ -1367,6 +1400,18 @@ th.sortable:hover {
   resize: none;
   overflow: hidden;
   outline: none;
+}
+
+/* リスクリワードの札の数値を打つ欄（札の所に出す） */
+.pane-chart .draw-text-edit.draw-price-edit {
+  width: 92px;
+  min-width: 0;
+  padding: 3px 6px;
+  border-style: solid;
+  background: #0d1117;
+  color: #e6edf3;
+  font-size: 13px;
+  text-align: right;
 }
 
 /* 簡易メモ（ツールバーの「📝 メモ」）。階層つきの箇条書き */

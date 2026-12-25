@@ -3758,6 +3758,7 @@ function createPanes() {
     p.drawings.levelsOf = levelsOf;
     p.drawings.widthOf = (k) => state.lineWidths?.[k] ?? defaultLineWidth(k);
     p.drawings.timeLabel = (t) => formatTimeWithWeekday(t, state.zone, rule);
+    p.drawings.onNotice = (msg) => toast(msg);
     p.drawings.onEditLevels = () => openSettings('levels');
     // 何も無い所の右クリック: その価格にアラート・水平線を置く（MT4 の「アラート」と同じ。2026-11-26）
     p.drawings.onEmptyContext = (e, pt) => {
