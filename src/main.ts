@@ -1852,6 +1852,14 @@ $('#nt-start-btn').addEventListener('click', async () => {
   if (!Number.isFinite(start)) return void ($('#nt-error').textContent = '開始日時を入力してください');
   if (!(balance > 0) || !(leverage >= 1)) return void ($('#nt-error').textContent = '初期資金とレバレッジを確認してください');
   if (!(spread >= 0)) return void ($('#nt-error').textContent = 'スプレッドを確認してください（0 以上）');
+  // 仮想の取引をしていれば、始めると消えるので確かめる（2026-12-25 に、押し間違えて 469 件の操作の検証が消えた。控えから戻した）
+  const done = account.history.filter((h) => h.kind !== 'balance').length;
+  const holding = account.positions.length + account.orders.length;
+  if (!mt4Mode() && (test().actions.length > 0 || done + holding > 0)) {
+    const at = formatTimeWithWeekday(state.cursor, state.zone, rule);
+    const now = `決済した取引 ${done} 件${holding ? `・保有中と待機中 ${holding} 件` : ''}・リプレイの時刻 ${at}`;
+    if (!confirm(`「${currentMeta().name}」の今の検証が消えます（図形は残ります）。\n${now}\n\n消して、新しい検証を始めますか？`)) return;
+  }
   const srcValue = $<HTMLSelectElement>('#nt-source').value;
   const five = ntAccounts.find((a) => srcValue === `mt5:${a.login}`);
   const source = srcValue === 'mt4' || five ? 'mt4' : 'virtual';
