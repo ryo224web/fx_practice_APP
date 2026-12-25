@@ -24,6 +24,8 @@ export interface Mt4Trade {
   swap: number;
   profit: number;
   comment: string;
+  /** MT5 の決済の約定（deal）の番号。Notion の Ticket はこの番号（MT5 の EA 1.02 から。MT4・保有中・以前の履歴には無い） */
+  deal?: number;
 }
 
 /** "2026.10.20 15:30:12" → サーバー時刻のミリ秒。読めなければ NaN */
@@ -111,11 +113,15 @@ export function parseStatementHtml(html: string): Mt4Trade[] {
 /**
  * R_ExportHistory.mq4 の CSV を読む。1 行目は見出し。
  * ticket,open_time,type,lots,symbol,open_price,sl,tp,close_time,close_price,commission,swap,profit,comment
+ * MT5 の EA（R_ExportHistoryMT5 1.02 から）は、最後に deal の列がある
  */
 export function parseHistoryCsv(text: string): Mt4Trade[] {
   const trades: Mt4Trade[] = [];
-  for (const line of text.split(/\r?\n/).slice(1)) {
+  const lines = text.split(/\r?\n/);
+  const hasDeal = /,deal\s*$/.test(lines[0]);
+  for (const line of lines.slice(1)) {
     const c = line.split(',');
+    const deal = hasDeal && c.length > 14 ? num(c.pop()!) : 0;
     if (c.length < 13) continue;
     const type = c[2].trim().toLowerCase();
     if (type !== 'buy' && type !== 'sell') continue;
@@ -136,6 +142,7 @@ export function parseHistoryCsv(text: string): Mt4Trade[] {
       swap: num(c[11]) || 0,
       profit: num(c[12]) || 0,
       comment: c.slice(13).join(',').trim(),
+      ...(deal > 0 ? { deal } : {}),
     });
   }
   return dedupe(trades.filter((t) => Number.isFinite(t.ticket) && Number.isFinite(t.openServer)));

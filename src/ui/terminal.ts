@@ -102,6 +102,8 @@ function closeTime(h: HistoryRow): number {
 /** 読み込んだ MT4 の取引 1 件と、今の時刻での状態 */
 export interface Mt4Row {
   ticket: number;
+  /** MT5 の決済の番号（Notion の Ticket） */
+  deal?: number;
   side: 'buy' | 'sell';
   lots: number;
   openUtc: number;
@@ -167,6 +169,9 @@ export function renderMt4(rows: Mt4Row[], info: Mt4Info | null, digits: number, 
     : `時刻のずれ: <b>${off} 時間</b>（この銘柄では判定できていません。価格データが無いか、取引が少ないので、ほかの銘柄で判定した値か 0 を使います）`;
   const updated = info.auto && info.updated ? `（最後に ${info.account ? 'MT5' : 'MT4'} が書き出したのは ${time(info.updated)}）` : '';
   const head = `${bar}<span class="hint">${esc(info.fileName)}${updated}　${judged}${info.others ? `　（他の銘柄 ${info.others} 件は表示していません）` : ''}　行をダブルクリック: 済んだ取引はチャートでその場所を表示（時刻はそのまま）、まだの取引はエントリーの直前まで進む</span></div>`;
+  // MT5 は決済の番号（Notion の Ticket）も出す。注文番号（ポジションの番号）とは別の番号なので、Notion の記録と照らし合わせられるように
+  const mt5 = !!info.account;
+  const cols = mt5 ? 14 : 13;
   // 並べ方: 注文時間（同じなら注文番号）の順。初期は新しい取引が上
   const sorted = rows.slice().sort((a, b) => (a.openUtc - b.openUtc || a.ticket - b.ticket) * (oldestFirst ? 1 : -1));
   const body = sorted.map((r) => {
@@ -174,7 +179,7 @@ export function renderMt4(rows: Mt4Row[], info: Mt4Info | null, digits: number, 
     // 損益は MT4 と同じく手数料・スワップを含めない値（合計は一番下の行）
     const pl = r.status === 'closed' ? money(r.profit) : r.status === 'open' && r.floating !== null ? money(r.floating) : '<td></td>';
     return `<tr data-ticket="${r.ticket}" data-kind="mt4" class="${cls}">
-      <td>${r.ticket}</td><td>${STATUS_LABEL[r.status]}</td><td>${time(r.openUtc)}</td><td class="${r.side}">${r.side}</td><td class="num">${lots(r.lots)}</td>
+      <td>${r.ticket}</td>${mt5 ? `<td>${r.deal ?? ''}</td>` : ''}<td>${STATUS_LABEL[r.status]}</td><td>${time(r.openUtc)}</td><td class="${r.side}">${r.side}</td><td class="num">${lots(r.lots)}</td>
       <td class="num">${price(r.openPrice, digits)} ${mark(r.matchOpen)}</td><td class="num">${price(r.sl, digits)}</td><td class="num">${price(r.tp, digits)}</td>
       <td>${r.closeUtc === null ? '' : time(r.closeUtc)}</td><td class="num">${r.closePrice === null ? '' : `${price(r.closePrice, digits)} ${mark(r.matchClose)}`}</td>
       <td class="num">${formatMoney(r.commission)}</td><td class="num">${formatMoney(r.swap)}</td>${pl}</tr>`;
@@ -184,8 +189,8 @@ export function renderMt4(rows: Mt4Row[], info: Mt4Info | null, digits: number, 
   const floating = rows.reduce((s, r) => s + (r.status === 'open' && r.floating !== null && Number.isFinite(r.floating) ? r.floating : 0), 0);
   const sum = (f: (r: Mt4Row) => number) => closed.reduce((s, r) => s + f(r), 0);
   // 合計は 1 段あけて、取引の行と見分けやすくする
-  const foot = `<tr class="mt4-gap"><td colspan="13"></td></tr><tr class="summary mt4-total"><td colspan="10">合計（決済済み ${closed.length} 件）　純損益（損益 + 手数料 + スワップ）: <b class="${total < 0 ? 'neg' : ''}">${formatMoney(total)}</b></td>${money(sum((r) => r.commission))}${money(sum((r) => r.swap))}${money(sum((r) => r.profit))}</tr>`;
-  const summary = `<tr class="summary"><td colspan="13">決済済み ${closed.length} 件の損益（記録の値）: <b class="${total < 0 ? 'neg' : ''}">${formatMoney(total)}</b>　保有中 ${rows.filter((r) => r.status === 'open').length} 件の含み損益: <b class="${floating < 0 ? 'neg' : ''}">${formatMoney(floating)}</b>　未エントリー ${rows.filter((r) => r.status === 'wait').length} 件</td></tr>`;
-  return `${head}<table><thead><tr><th class="sortable" data-action="mt4-sort" title="クリックで並べ方を切り替える（新しい順・古い順）">注文番号 ${oldestFirst ? '▲' : '▼'}</th><th>状態</th><th>注文時間</th><th>取引種別</th><th>数量</th><th>価格</th><th>決済逆指値(S/L)</th><th>決済指値(T/P)</th><th>決済時間</th><th>価格</th><th>手数料</th><th>スワップ</th><th>損益</th></tr></thead>
+  const foot = `<tr class="mt4-gap"><td colspan="${cols}"></td></tr><tr class="summary mt4-total"><td colspan="${cols - 3}">合計（決済済み ${closed.length} 件）　純損益（損益 + 手数料 + スワップ）: <b class="${total < 0 ? 'neg' : ''}">${formatMoney(total)}</b></td>${money(sum((r) => r.commission))}${money(sum((r) => r.swap))}${money(sum((r) => r.profit))}</tr>`;
+  const summary = `<tr class="summary"><td colspan="${cols}">決済済み ${closed.length} 件の損益（記録の値）: <b class="${total < 0 ? 'neg' : ''}">${formatMoney(total)}</b>　保有中 ${rows.filter((r) => r.status === 'open').length} 件の含み損益: <b class="${floating < 0 ? 'neg' : ''}">${formatMoney(floating)}</b>　未エントリー ${rows.filter((r) => r.status === 'wait').length} 件</td></tr>`;
+  return `${head}<table><thead><tr><th class="sortable" data-action="mt4-sort" title="クリックで並べ方を切り替える（新しい順・古い順）">注文番号 ${oldestFirst ? '▲' : '▼'}</th>${mt5 ? '<th title="MT5 の決済の約定の番号。Notion の Ticket と同じ番号です（左の注文番号は、Notion のポジションID と同じ）">決済番号</th>' : ''}<th>状態</th><th>注文時間</th><th>取引種別</th><th>数量</th><th>価格</th><th>決済逆指値(S/L)</th><th>決済指値(T/P)</th><th>決済時間</th><th>価格</th><th>手数料</th><th>スワップ</th><th>損益</th></tr></thead>
     <tbody>${summary}${body.join('')}${foot}</tbody></table>`;
 }

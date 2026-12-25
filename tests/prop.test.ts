@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseMt5Account, propCounts, propStatus, type PropRules } from '../src/trade/prop';
 import { parseHistoryCsv } from '../src/mt4/history';
+import { renderMt4 } from '../src/ui/terminal';
 import { mt5Accounts, mt5File } from '../server/mt5History';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,6 +20,21 @@ describe('MT5 の口座', () => {
     const t = parseHistoryCsv(HEAD + acc() + ROW);
     expect(t).toHaveLength(1);
     expect(t[0]).toMatchObject({ ticket: 900, side: 'sell', sl: 3641.66, profit: -50000 });
+  });
+  it('決済の番号（Notion の Ticket）を読む。列の無い以前の履歴・保有中の取引には無い', () => {
+    const head = HEAD.replace('comment', 'comment,deal');
+    const t = parseHistoryCsv(head + acc() + ROW.replace('\r\n', 'memo,850\r\n') + '901,2026.12.02 12:00:00,buy,0.10,XAUUSD,3637.26,0,0,,,0.00,0.00,5.00,,\r\n');
+    expect(t.map((x) => [x.ticket, x.deal, x.comment])).toEqual([[900, 850, 'memo'], [901, undefined, '']]);
+    expect(parseHistoryCsv(HEAD + acc() + ROW)[0].deal).toBeUndefined();
+    const info = { fileName: 'f', offsetHours: 0, matched: 0, checked: 0, detected: false, others: 0, auto: true, updated: 0, month: '', months: [] };
+    const row = { ...t[0], openUtc: 1, closeUtc: 2, status: 'closed' as const, floating: null, matchOpen: null, matchClose: null };
+    const mt5 = renderMt4([row], { ...info, account: 'MT5 x' }, 3, String);
+    expect(mt5).toContain('<td>900</td><td>850</td>');
+    expect(mt5.match(/<th[ >]/g)).toHaveLength(14);
+    // MT4 の表は今までどおり
+    const mt4 = renderMt4([row], { ...info, account: '' }, 3, String);
+    expect(mt4).not.toContain('決済番号');
+    expect(mt4.match(/<th[ >]/g)).toHaveLength(13);
   });
   it('書きかけ・別の形は使わない', () => {
     expect(parseMt5Account(HEAD + ROW)).toBeNull();

@@ -2037,6 +2037,7 @@ function mt4Rows(): Mt4Row[] {
     const m = matchTrade(t, mt4ToUtc, priceLookup, spec.pip);
     return {
       ticket: t.ticket,
+      deal: t.deal,
       side: t.side,
       lots: t.lots,
       openUtc,

@@ -6,14 +6,15 @@
 //|                                                                    |
 //| Output: MQL5\Files\fxp\fx_practice_mt5_<login>.csv (one file per  |
 //| account, so accounts never mix). Same columns as R_ExportHistory  |
-//| (MT4); the second line starts with #account.                      |
+//| (MT4) plus the closing deal's ticket (the number Notion shows);    |
+//| the second line starts with #account.                             |
 //| Written when a trade opens / closes / its S/L or T/P moves, every |
 //| minute while positions are open, and every 10 minutes otherwise.  |
 //|                                                                    |
 //| Kept as UTF-8 in git; npm run deploy-mt4 copies it to the MT5     |
 //| data folder as UTF-16. Japanese instructions: CLAUDE.md ("MT5").  |
 //+------------------------------------------------------------------+
-#property version     "1.01"
+#property version     "1.02"
 #property copyright   "R（FX Practice 用の自作ツール）"
 #property description "FX Practice 用に、ログイン中の口座の取引履歴と残高を書き出す EA です。注文は一切出しません。"
 #property description "MQL5\\Files\\fxp\\fx_practice_mt5_口座番号.csv に書きます（口座ごとに別のファイル。時刻はサーバー時刻）。"
@@ -50,11 +51,11 @@ string Price(double p)
 }
 
 string Row(string ticket, datetime openTime, bool buy, double lots, string symbol, double openPrice, double sl, double tp,
-           datetime closeTime, double closePrice, double commission, double swap, double profit, string comment)
+           datetime closeTime, double closePrice, double commission, double swap, double profit, string comment, ulong deal)
 {
    return ticket + "," + Time(openTime) + "," + (buy ? "buy" : "sell") + "," + Num(lots, 2) + "," + symbol + "," +
           Price(openPrice) + "," + Price(sl) + "," + Price(tp) + "," + Time(closeTime) + "," +
-          (closeTime > 0 ? Price(closePrice) : "") + "," + Num(commission, 2) + "," + Num(swap, 2) + "," + Num(profit, 2) + "," + Clean(comment) + "\r\n";
+          (closeTime > 0 ? Price(closePrice) : "") + "," + Num(commission, 2) + "," + Num(swap, 2) + "," + Num(profit, 2) + "," + Clean(comment) + "," + (deal > 0 ? IntegerToString((long)deal) : "") + "\r\n";
 }
 
 // What was sent last time, without the moving equity (a change of this is written at once)
@@ -143,7 +144,7 @@ bool WriteAll()
       string ticket = last ? IntegerToString(position) : IntegerToString(position * 100 + before + 1);
       double commission = cost * lots / volume + HistoryDealGetDouble(d, DEAL_COMMISSION) + HistoryDealGetDouble(d, DEAL_FEE);
       rows += Row(ticket, openTime, buy, lots, HistoryDealGetString(d, DEAL_SYMBOL), openPrice, sl, tp, t,
-                  HistoryDealGetDouble(d, DEAL_PRICE), commission, HistoryDealGetDouble(d, DEAL_SWAP), HistoryDealGetDouble(d, DEAL_PROFIT), comment);
+                  HistoryDealGetDouble(d, DEAL_PRICE), commission, HistoryDealGetDouble(d, DEAL_SWAP), HistoryDealGetDouble(d, DEAL_PROFIT), comment, d);
    }
 
    // Balance if every open position were closed at its S/L (-1 when one of them has no S/L)
@@ -164,7 +165,7 @@ bool WriteAll()
       datetime openTime; double openPrice, s0, t0, volume, cost; bool b0; string c0;
       EntryOf(deals, id, openTime, openPrice, b0, s0, t0, volume, cost, c0);
       rows += Row(IntegerToString(id), (datetime)PositionGetInteger(POSITION_TIME), buy, lots, symbol, open, sl, PositionGetDouble(POSITION_TP), 0, 0,
-                  volume > 0 ? cost * lots / volume : 0, PositionGetDouble(POSITION_SWAP), PositionGetDouble(POSITION_PROFIT), PositionGetString(POSITION_COMMENT));
+                  volume > 0 ? cost * lots / volume : 0, PositionGetDouble(POSITION_SWAP), PositionGetDouble(POSITION_PROFIT), PositionGetString(POSITION_COMMENT), 0);
    }
 
    FolderCreate(Folder);
@@ -175,7 +176,7 @@ bool WriteAll()
       Print("cannot create ", name, " error ", GetLastError());
       return false;
    }
-   FileWriteString(f, "ticket,open_time,type,lots,symbol,open_price,sl,tp,close_time,close_price,commission,swap,profit,comment\r\n");
+   FileWriteString(f, "ticket,open_time,type,lots,symbol,open_price,sl,tp,close_time,close_price,commission,swap,profit,comment,deal\r\n");
    // #account,login,company,server,currency,leverage,deposit,balance,equity,stop_equity,day_start_balance,server_time,gmt
    FileWriteString(f, "#account," + IntegerToString(login) + "," + Clean(AccountInfoString(ACCOUNT_COMPANY)) + "," + Clean(AccountInfoString(ACCOUNT_SERVER)) + "," +
                       AccountInfoString(ACCOUNT_CURRENCY) + "," + IntegerToString(AccountInfoInteger(ACCOUNT_LEVERAGE)) + "," + Num(deposit, 2) + "," + Num(balance, 2) + "," +
