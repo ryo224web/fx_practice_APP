@@ -312,7 +312,9 @@ export async function initStore(): Promise<{ remote: boolean; dir: string; locke
         const ib = order.indexOf(b.id);
         return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib) || a.name.localeCompare(b.name);
       });
-      const current = list.some((p) => p.id === data.index?.current) ? data.index!.current : list[0].id;
+      // 開くのは、この機器で最後に開いていたプロジェクト（ブラウザの控えの一覧に覚えている）。初めての機器だけ、共通の一覧の current を使う。
+      // 共通の current だけで決めていたときは、2 台で別々のプロジェクトを開いていても、読み直すと同じものになった（2026-12-23）
+      const current = [local.current, data.index?.current].find((id) => list.some((p) => p.id === id)) ?? list[0].id;
       // フォルダはファイルの置き場所（サーバーが一覧に入れる）。以前 index.json にだけ持っていたフォルダは、ファイルをそこへ移す
       const folders = data.index?.folders ?? {};
       for (const p of list) {
