@@ -123,6 +123,11 @@ export function lastLE(arr: readonly number[], v: number): number {
   return lo;
 }
 
+/** 過去の取引を見せるとき、取引の真ん中を画面の左から何割の所に置くか（2026-12-25 に 0.5 から変えた） */
+const TRADE_AT = 0.7;
+/** 長い取引（画面の幅の len 割）では、決済が画面の右端から切れない所まで左に寄せる（真ん中よりは左にしない） */
+const tradeAt = (len: number) => Math.max(0.5, Math.min(TRADE_AT, 0.95 - len / 2));
+
 export class ChartPane {
   readonly chart: IChartApi;
   readonly series: ISeriesApi<'Candlestick'>;
@@ -706,10 +711,6 @@ export class ChartPane {
     ts.setVisibleLogicalRange({ from: to - (r.to - r.from), to });
   }
 
-  /**
-   * from〜to（UTC）が真ん中に来るように表示を動かす。拡大率はそのまま
-   * （取引の期間が画面に収まらないときだけ、収まるまで縮小する）
-   */
   /** 時刻 from（UTC）の足までチャートに渡す（渡しているのは今の足から CHART_MAX_BARS 本までなので、それより前の取引を見せるとき） */
   private includeTime(from: number) {
     const { times } = this.host.agg(this.tf);
@@ -719,6 +720,10 @@ export class ChartPane {
     this.render(true, true);
   }
 
+  /**
+   * from〜to（UTC）が画面の左から 7 割の所（TRADE_AT。それまでの流れを広く見せる）に来るように表示を動かす。拡大率はそのまま
+   * （取引の期間が画面に収まらないときだけ、収まるまで縮小する）
+   */
   showTimeRange(from: number, to: number) {
     this.includeTime(from);
     const ts = this.chart.timeScale();
@@ -726,15 +731,16 @@ export class ChartPane {
     const b = this.mapper.toLogical(to);
     const r = ts.getVisibleLogicalRange();
     const width = Math.max(r ? r.to - r.from : 0, (b - a) * 1.2 + 10);
-    const mid = (a + b) / 2;
-    ts.setVisibleLogicalRange({ from: mid - width / 2, to: mid + width / 2 });
+    const left = (a + b) / 2 - width * tradeAt((b - a) / width);
+    ts.setVisibleLogicalRange({ from: left, to: left + width });
   }
 
   /**
-   * スクショで取引を写すとき: from〜to（UTC）が画面の 6 割くらいに収まる拡大率にして、真ん中に置く。
+   * from〜to（UTC）が画面の 6 割くらいに収まる拡大率にして、真ん中に置く（スクショ）。
+   * past なら showTimeRange と同じく右寄りに置く（取引を見ている間に時間足を変えたとき）。
    * 「標準」の幅より太くはしない（長い時間足で取引が数本しか無いときは、標準の幅で前後の流れも写す）。足の幅は 1px まで
    */
-  fitTimeRange(from: number, to: number) {
+  fitTimeRange(from: number, to: number, past = false) {
     this.includeTime(from);
     const ts = this.chart.timeScale();
     const w = ts.width();
@@ -745,7 +751,7 @@ export class ChartPane {
     // 取引が最新の足の近くなら、右端は「最新の足 + 右の余白」まで（真ん中に置くと右が空になるため）
     const { agg } = this.host.agg(this.tf);
     const last = lastLE(agg.starts, this.host.cursor()) - this.mapper.offset;
-    const right = Math.min((a + b) / 2 + bars / 2, last + ts.options().rightOffset);
+    const right = Math.min((a + b) / 2 + bars * (1 - (past ? tradeAt((b - a) / bars) : 0.5)), last + ts.options().rightOffset);
     ts.setVisibleLogicalRange({ from: right - bars, to: right });
     this.spacing = w / bars;
     // restoreView で決めた見え方は使わない（この位置が後から戻されないように）
