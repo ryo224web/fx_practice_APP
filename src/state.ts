@@ -117,6 +117,8 @@ export interface AppState {
   fiboLevels?: { fibo?: number[]; fiboexp?: number[] };
   /** ツールバーに出さない時間足（ツールバーの時間足を右クリックして選ぶ） */
   hiddenTfs?: string[];
+  /** 保有中・待機中の注文の線（エントリー・S/L・T/P）を隠しているか（チャートの右クリック） */
+  hideTradeLines?: boolean;
   /** いつもライブ: このプロジェクトを開いたらライブで始め、再生・1 本進む/戻るのキーでは外さない（● ライブの右クリックで入・切） */
   alwaysLive?: boolean;
   /** このプロジェクトのメモ（ターミナルの「メモ」タブ） */

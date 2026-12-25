@@ -89,6 +89,8 @@ export class TradeOverlay implements ISeriesPrimitive<Time> {
   /** EasyOrder の線を動かした。live は動かしている途中（離す前。数値だけを先に変える） */
   onPreviewEdit: (field: PreviewField, price: number, live?: boolean) => void = () => {};
   showHistory = true;
+  /** 保有中・待機中の注文の線（エントリー・S/L・T/P）を出すか。隠している間はつかめない。EasyOrder の線と Ask 線は隠さない */
+  showLines = true;
   /** 矢印（エントリー・決済の印）をクリックした */
   onArrowClick: (ref: ArrowRef) => void = () => {};
   /** 矢印を右クリックした（敗因の札を付ける） */
@@ -177,12 +179,12 @@ export class TradeOverlay implements ISeriesPrimitive<Time> {
     if (!this.series) return;
     const want: WantedLine[] = [];
     const lot = (n: number) => n.toFixed(2);
-    for (const p of view.positions) {
+    for (const p of this.showLines ? view.positions : []) {
       want.push({ key: `e${p.ticket}`, ticket: p.ticket, role: 'entry', price: p.openPrice, color: EO_ENTRY, title: `#${p.ticket} ${p.side} ${lot(p.lots)}`, style: LineStyle.Dashed });
       if (p.sl !== null) want.push({ key: `s${p.ticket}`, ticket: p.ticket, role: 'sl', price: p.sl, color: EO_SL, title: `#${p.ticket} sl`, style: LineStyle.Dashed });
       if (p.tp !== null) want.push({ key: `t${p.ticket}`, ticket: p.ticket, role: 'tp', price: p.tp, color: EO_TP, title: `#${p.ticket} tp`, style: LineStyle.Dashed });
     }
-    for (const o of view.orders) {
+    for (const o of this.showLines ? view.orders : []) {
       want.push({ key: `o${o.ticket}`, ticket: o.ticket, role: 'pending', price: o.price, color: EO_ENTRY, title: `#${o.ticket} ${o.type} ${lot(o.lots)}`, style: LineStyle.Dotted });
       if (o.sl !== null) want.push({ key: `s${o.ticket}`, ticket: o.ticket, role: 'sl', price: o.sl, color: EO_SL, title: `#${o.ticket} sl`, style: LineStyle.Dashed });
       if (o.tp !== null) want.push({ key: `t${o.ticket}`, ticket: o.ticket, role: 'tp', price: o.tp, color: EO_TP, title: `#${o.ticket} tp`, style: LineStyle.Dashed });
@@ -195,7 +197,7 @@ export class TradeOverlay implements ISeriesPrimitive<Time> {
       if (pv.tp !== null) want.push({ key: 'pt', ticket: 0, role: 'eo-tp', price: pv.tp, color: EO_TP, title: pv.labels.tp, style: LineStyle.Solid, width: 2 });
     }
     // MT4 の取引の保有中の線は、EasyOrder と同じ色（エントリーは緑、S/L は赤、T/P はスカイブルー）
-    for (const m of view.imported?.open ?? []) {
+    for (const m of this.showLines ? (view.imported?.open ?? []) : []) {
       want.push({ key: `me${m.ticket}`, ticket: m.ticket, role: 'entry', price: m.openPrice, color: EO_ENTRY, title: `${view.imported!.name ?? 'MT4'} #${m.ticket} ${m.side} ${lot(m.lots)}`, style: LineStyle.Dashed, fixed: true });
       if (m.sl !== null) want.push({ key: `ms${m.ticket}`, ticket: m.ticket, role: 'sl', price: m.sl, color: EO_SL, title: `${view.imported!.name ?? 'MT4'} #${m.ticket} sl`, style: LineStyle.Dotted, fixed: true });
       if (m.tp !== null) want.push({ key: `mt${m.ticket}`, ticket: m.ticket, role: 'tp', price: m.tp, color: EO_TP, title: `${view.imported!.name ?? 'MT4'} #${m.ticket} tp`, style: LineStyle.Dotted, fixed: true });

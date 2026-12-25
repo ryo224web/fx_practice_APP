@@ -3758,8 +3758,10 @@ function createPanes() {
         [`🔔 アラート ${lv}`, () => p.drawings.addHline(pt, true)],
         [`― 水平線 ${lv}`, () => p.drawings.addHline(pt, false)],
         ['☑ トレード済みの印', () => p.drawings.addStamp(pt)],
+        [`${state.hideTradeLines ? '　' : '✓'} エントリー・S/L・T/P の線`, toggleTradeLines],
       ]);
     };
+    p.overlay.showLines = !state.hideTradeLines;
     setupRciPane(p);
     p.setRightOffset(state.rightOffset ?? 12);
     return p;
@@ -3767,6 +3769,14 @@ function createPanes() {
   active = panes[Math.min(state.activePane ?? 0, panes.length - 1)];
   // 開発中の調査用（本番のビルドには入らない）
   if (import.meta.env.DEV) Object.assign(window, { __fx: { panes, active: () => active } });
+}
+
+/** 保有中・待機中の注文の線を隠す・出す（全部のチャート。プロジェクトごとに覚える） */
+function toggleTradeLines() {
+  state.hideTradeLines = !state.hideTradeLines;
+  for (const p of panes) p.overlay.showLines = !state.hideTradeLines;
+  renderQuotes();
+  save();
 }
 
 /** 隠していない時間足（ツールバーと「1 つ長い・短い時間足」のキーで使う） */
